@@ -12,7 +12,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-const PREVIEW_HEIGHT = 540, AHEAD = 1.5, HISTORY = 200, EDGE = 9, BIG_FILE = 900e6;
+const PREVIEW_HEIGHT = 540, AHEAD = 1.5, HISTORY = 200, NO_SOUND = 1000, EDGE = 9, BIG_FILE = 900e6;
 let project = emptyProject(), selected = null, now = 0, playing = null, zoom = 0, saved = true;
 const media = new Map(), readers = new Map(), past = [], future = [], canvas = $("preview"), paint = canvas.getContext("2d", { alpha: false });
 
@@ -53,9 +53,15 @@ async function play() {
   if (now >= length - 0.03) now = 0;
   const context = new AudioContext(), mine = playing = { context, from: now, busy: new Set() };
   drawButtons();
-  await context.resume();
+  await Promise.race([context.resume(), new Promise((r) => setTimeout(r, NO_SOUND))]);
   if (playing !== mine) return;
-  const zero = context.currentTime + 0.12;
+  const zero = context.currentTime + 0.12, first = context.currentTime, begun = performance.now();
+  let mute = false; // a computer without a sound device: its audio clock stands still, so the picture follows the ordinary clock
+  const elapsed = () => {
+    const wall = (performance.now() - begun) / 1000;
+    if (!mute && context.currentTime === first && wall * 1000 > NO_SOUND) mute = true;
+    return mute ? wall - NO_SOUND / 1000 : context.currentTime - zero;
+  };
   const wait = async (plays) => { while (playing === mine && plays > context.currentTime + AHEAD) await new Promise((r) => setTimeout(r, 120)); return playing === mine; };
   for (const piece of soundPieces(project, media)) (async () => {
     if (await wait(zero + piece.at - mine.from)) await placeSound(context, context.destination, piece, mine.from, length, zero, wait);
@@ -63,7 +69,7 @@ async function play() {
   const pull = (place, time) => { const id = place.clip.id; if (mine.busy.has(id)) return; mine.busy.add(id); reader(place.clip).seek(inside(place, time)).catch(report).finally(() => mine.busy.delete(id)); };
   const tick = () => {
     if (playing !== mine) return;
-    now = Math.max(mine.from, mine.from + context.currentTime - zero);
+    now = Math.max(mine.from, mine.from + elapsed());
     if (now >= length) { now = length; stop(); return; }
     const place = clipAt(project.clips, now);
     if (place) {
