@@ -1,0 +1,59 @@
+// Writes the finished video in the browser.
+import { Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget, StreamTarget, CanvasSource, AudioBufferSource, getFirstEncodableVideoCodec, getFirstEncodableAudioCodec } from "mediabunny";
+import { FrameReader, placeSound } from "./media.js";
+import { layout, total, clipAt, sizeFor } from "./project.js";
+import { drawMoment } from "./picture.js";
+
+const SOUND_RATE = 48000, SOUND_BLOCK = 10;
+export const bitrateFor = (w, h, rate) => Math.round(w * h * rate * 0.14);
+
+export function soundPieces(project, media) {
+  return [...layout(project.clips).map(({ clip, at }) => ({ ...clip, at, media: media.get(clip.media) })), ...project.music.map((m) => ({ ...m, speed: 1, media: media.get(m.media) }))].filter((p) => p.media.audio);
+}
+export async function chooseFormat(width, height, bitrate) {
+  const options = { width, height, bitrate }, sound = { numberOfChannels: 2, sampleRate: SOUND_RATE, bitrate: 192_000 };
+  const h264 = await getFirstEncodableVideoCodec(["avc"], options);
+  if (h264) return { ending: "mp4", video: h264, audio: await getFirstEncodableAudioCodec(["aac", "opus"], sound) };
+  const open = await getFirstEncodableVideoCodec(["vp9", "vp8"], options);
+  return open && { ending: "webm", video: open, audio: await getFirstEncodableAudioCodec(["opus"], sound) };
+}
+
+// `writable` is optional: a stream to a file on disk for long videos. Returns a Blob when it is missing.
+export async function exportVideo(project, media, { height, rate, writable, signal, progress }) {
+  const [w, h] = sizeFor(project.ratio, height), length = total(project), bitrate = bitrateFor(w, h, rate), format = await chooseFormat(w, h, bitrate);
+  if (!format) throw new Error("encoder");
+  const target = writable ? new StreamTarget(writable, { chunked: true }) : new BufferTarget();
+  const output = new Output({ target, format: format.ending === "mp4" ? new Mp4OutputFormat({ fastStart: writable ? false : "in-memory" }) : new WebMOutputFormat() });
+  const canvas = new OffscreenCanvas(w, h), context = canvas.getContext("2d", { alpha: false }), picture = new CanvasSource(canvas, { codec: format.video, bitrate, keyFrameInterval: 2 });
+  output.addVideoTrack(picture, { frameRate: rate });
+  const pieces = soundPieces(project, media), sound = pieces.length && format.audio ? new AudioBufferSource({ codec: format.audio, bitrate: 192_000 }) : null;
+  if (sound) output.addAudioTrack(sound);
+  await output.start();
+
+  const readers = new Map(), reader = (clip) => readers.get(clip.id);
+  let heard = 0;
+  const addSound = async () => {
+    const until = Math.min(length, heard + SOUND_BLOCK), context = new OfflineAudioContext(2, Math.max(1, Math.round((until - heard) * SOUND_RATE)), SOUND_RATE);
+    await Promise.all(pieces.map((p) => placeSound(context, context.destination, p, heard, until, 0)));
+    await sound.add(await context.startRendering());
+    heard = until;
+  };
+  try {
+    const frames = Math.max(1, Math.round(length * rate));
+    for (let i = 0; i < frames; i++) {
+      signal?.throwIfAborted();
+      const time = i / rate, place = clipAt(project.clips, time);
+      if (sound && time >= heard && heard < length) await addSound();
+      if (place) {
+        if (!reader(place.clip)) { for (const [id, r] of readers) { r.close(); readers.delete(id); } readers.set(place.clip.id, new FrameReader(media.get(place.clip.media), Math.max(w, h) * (place.clip.fit === "contain" ? 1 : 2))); }
+        await reader(place.clip).seek(place.clip.start + (time - place.at) * place.clip.speed);
+      }
+      drawMoment(context, project, time, reader);
+      await picture.add(time, 1 / rate);
+      if (i % 5 === 0) progress?.(i / frames);
+    }
+    await output.finalize();
+  } catch (error) { await output.cancel().catch(() => {}); throw error; } finally { for (const r of readers.values()) r.close(); }
+  progress?.(1);
+  return { ending: format.ending, blob: writable ? null : new Blob([target.buffer], { type: `video/${format.ending}` }), width: w, height: h, audio: sound ? format.audio : null };
+}
