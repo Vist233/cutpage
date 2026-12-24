@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cutpage: a video editor in one HTML file</title>
+<meta name="description" content="A video editor in one HTML file. No install, no account, no upload, no watermark.">
+<meta name="theme-color" content="#fbfbf9">
+<link rel="icon" href="data:,">
+<style>
+:root { --page: #fbfbf9; --surface: #f4f5f2; --hover: #eceee9; --ink: #191c1a; --soft: #666c68; --faint: #9aa09c; --line: rgba(25, 28, 26, 0.09); --strong: rgba(25, 28, 26, 0.24);
+  --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; color-scheme: light; }
+* { box-sizing: border-box; }
+:root[lang="en"] .zh, :root[lang="zh-CN"] .en { display: none; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
+header, main, footer { max-width: 920px; margin: 0 auto; padding: 0 28px; }
+header { display: flex; align-items: center; gap: 24px; padding-top: 26px; padding-bottom: 26px; font-size: 14px; }
+header strong { font-size: 15px; font-weight: 600; margin-right: auto; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--strong); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+a:hover { text-decoration-color: var(--ink); }
+header a, header button { color: var(--soft); text-decoration: none; } header a:hover, header button:hover { color: var(--ink); }
+header button { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 4px; }
+h1 { font-size: clamp(34px, 6vw, 54px); line-height: 1.16; letter-spacing: -0.025em; font-weight: 600; margin: 0; max-width: 17em; text-wrap: balance; }
+h2 { font-size: 22px; line-height: 1.4; letter-spacing: -0.01em; font-weight: 600; margin: 0 0 36px; }
+h3 { font-size: 16px; font-weight: 600; margin: 0 0 4px; } p { margin: 0; }
+.hero { padding: 92px 0 76px; } .lead { font-size: 18px; color: var(--soft); max-width: 35em; margin-top: 22px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 38px; }
+.button { padding: 11px 22px; border-radius: 8px; font-size: 15px; font-weight: 500; text-decoration: none; background: var(--surface); } .button:hover { background: var(--hover); }
+.button.main { background: var(--ink); color: var(--page); } .button.main:hover { opacity: 0.86; } .actions .plain { font-size: 15px; margin-left: 10px; }
+.note { font: 13px/1.6 var(--mono); color: var(--faint); margin-top: 24px; }
+img { width: 100%; height: auto; border-radius: 8px; } :root[lang] img:not(.en):not(.zh) { display: block; } :root[lang="en"] img.en, :root[lang="zh-CN"] img.zh { display: block; }
+figure { margin: 0; } figcaption { font-size: 13px; color: var(--soft); margin-top: 12px; } figure.edge img { outline: 1px solid var(--line); }
+section { padding: 84px 0; border-top: 1px solid var(--line); } .shot { padding: 0 0 92px; border: 0; }
+.list { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 56px; } .list p, .limits li, td { color: var(--soft); font-size: 15px; }
+.limits { margin: 0; padding: 0; list-style: none; } .limits li { padding: 15px 0; border-top: 1px solid var(--line); } .limits li:first-child { border-top: 0; padding-top: 0; }
+.limits b { color: var(--ink); font-weight: 500; } code { font: 0.9em var(--mono); color: var(--ink); overflow-wrap: anywhere; } .gap { margin-top: 48px; } .ai p { color: var(--soft); font-size: 15px; max-width: 44em; } .ai figure { margin-top: 28px; }
+footer > div { border-top: 1px solid var(--line); padding: 30px 0 60px; display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; color: var(--soft); }
+@media (max-width: 640px) { header, main, footer { padding-left: 20px; padding-right: 20px; } header { gap: 16px; } .hero { padding: 48px 0 56px; } .list { grid-template-columns: 1fr; gap: 28px; } section { padding: 60px 0; } .shot { padding: 0 0 64px; } .actions .plain { margin-left: 4px; } }
+</style>
+<script>if (navigator.language.startsWith("zh")) document.documentElement.lang = "zh-CN";</script>
+</head>
+<body>
+<header><strong>cutpage</strong><a href="#features"><span class="en" lang="en">Features</span><span class="zh" lang="zh-CN">功能</span></a><a href="#limits"><span class="en" lang="en">Limits</span><span class="zh" lang="zh-CN">限制</span></a><a href="https://github.com/Vist233/cutpage">GitHub</a><button type="button" id="language"><span class="en" lang="en">中文</span><span class="zh" lang="zh-CN">English</span></button></header>
+<main>
+  <div class="hero">
+    <h1><span class="en" lang="en">A video editor in one HTML file.</span><span class="zh" lang="zh-CN">一个 HTML 文件的视频剪辑器。</span></h1>
+    <p class="lead en" lang="en">No install, no account, no watermark. Your videos never leave your computer.</p><p class="lead zh" lang="zh-CN">不安装，不注册，没有水印。视频不会离开你的电脑。</p>
+    <div class="actions"><a class="button main" href="../index.html"><span class="en" lang="en">Open App</span><span class="zh" lang="zh-CN">直接使用</span></a><a class="button" href="../cutpage.html" download><span class="en" lang="en">Download HTML</span><span class="zh" lang="zh-CN">下载单文件</span></a><a class="plain" href="https://github.com/Vist233/cutpage"><span class="en" lang="en">GitHub repository</span><span class="zh" lang="zh-CN">GitHub 仓库</span></a></div>
+    <p class="note en" lang="en">690 KB · Chrome, Edge or Firefox on a computer · MIT licence</p><p class="note zh" lang="zh-CN">690 KB · 电脑上的 Chrome、Edge 或 Firefox · MIT 许可证</p>
+  </div>
+  <section class="shot"><figure><img class="en" src="../docs/editor-en.png" width="2040" height="1275" alt="Files on the left, the picture in the middle, a timeline with clips, text and music below" loading="eager"><img class="zh" src="../docs/editor-zh.png" width="2040" height="1275" alt="左边是素材，中间是画面，下面是带片段、文字和音乐的时间线" loading="lazy"></figure></section>
+  <section id="features"><h2><span class="en" lang="en">What it does</span><span class="zh" lang="zh-CN">功能</span></h2>
+  <div class="list">
+    <div><h3><span class="en" lang="en">Cut silences</span><span class="zh" lang="zh-CN">删掉停顿</span></h3><p class="en" lang="en">One click removes the pauses in a talk. You choose how quiet and how long.</p><p class="zh" lang="zh-CN">一键删除口播里的停顿，多安静、多长才删由你决定。</p></div>
+    <div><h3><span class="en" lang="en">Timeline</span><span class="zh" lang="zh-CN">时间线</span></h3><p class="en" lang="en">Cut, trim, reorder, change speed, fade, lay one picture over another. Undo everything.</p><p class="zh" lang="zh-CN">剪切、修剪、排序、变速、淡入淡出、画中画，每一步都能撤销。</p></div>
+    <div><h3><span class="en" lang="en">Text and sound</span><span class="zh" lang="zh-CN">文字和声音</span></h3><p class="en" lang="en">Drag text into place, open and save <code>.srt</code> and <code>.vtt</code>, add music, record your voice.</p><p class="zh" lang="zh-CN">文字直接拖动，支持 <code>.srt</code> 和 <code>.vtt</code>，可以配乐、录旁白。</p></div>
+    <div><h3><span class="en" lang="en">Export</span><span class="zh" lang="zh-CN">导出</span></h3><p class="en" lang="en">MP4 from 720p to 4K, in 16:9, 9:16, 1:1 or 4:5. Your own browser does the encoding.</p><p class="zh" lang="zh-CN">720p 到 4K 的 MP4，支持 16:9、9:16、1:1、4:5，由你自己的浏览器编码。</p></div>
+  </div><div class="gap ai"><h3><span class="en" lang="en">An AI can edit in it, too</span><span class="zh" lang="zh-CN">也可以让 AI 来剪</span></h3><p class="en" lang="en">An agent that can run scripts in your browser sees the video and edits on the same timeline. A pointer shows each step; you can stop or undo it. Run <code>cutpage.help()</code> in the page to see the tools.</p><p class="zh" lang="zh-CN">能在浏览器里执行脚本的智能体，可以看到画面，并在同一条时间线上剪。指针会显示每一步，你可以随时叫停或撤销。在网页里运行 <code>cutpage.help()</code> 查看工具。</p><figure><img class="en" src="../docs/ai-en.png" width="2040" height="1275" alt="The pointer of the AI on a text in the timeline, and the button to stop it" loading="lazy"><img class="zh" src="../docs/ai-zh.png" width="2040" height="1275" alt="AI 的指针停在时间线的文字上，上方有叫停按钮" loading="lazy"><figcaption><span class="en" lang="en">The steps in this picture come from a script.</span><span class="zh" lang="zh-CN">图中的步骤由脚本演示。</span></figcaption></figure></div></section>
+  <section id="limits"><h2><span class="en" lang="en">Good to know</span><span class="zh" lang="zh-CN">使用前须知</span></h2>
+  <ul class="limits">
+    <li><span class="en" lang="en"><b>Browsers.</b> Tested in Chrome and Firefox. Safari is untested, and phones are too small.</span><span class="zh" lang="zh-CN"><b>浏览器。</b>在 Chrome 和 Firefox 上测试过。Safari 没有测试，手机屏幕太小。</span></li>
+    <li><span class="en" lang="en"><b>Formats.</b> Whatever your browser can decode. HEVC from iPhones depends on the computer.</span><span class="zh" lang="zh-CN"><b>格式。</b>取决于浏览器能否解码。iPhone 的 HEVC 视频能不能打开取决于电脑。</span></li>
+    <li><span class="en" lang="en"><b>Sound.</b> Firefox, and Chrome on Linux, write Opus instead of AAC. Some phones and editors cannot play it.</span><span class="zh" lang="zh-CN"><b>声音。</b>Firefox 和 Linux 上的 Chrome 会写成 Opus 而不是 AAC，部分手机和剪辑软件不支持。</span></li>
+    <li><span class="en" lang="en"><b>Your work is kept in this browser,</b> one edit at a time, with a copy of the files. A private window keeps nothing.</span><span class="zh" lang="zh-CN"><b>剪辑保存在这个浏览器里，</b>同时只存一个，素材也会存一份。隐私窗口不会保存。</span></li>
+    <li><span class="en" lang="en"><b>Missing:</b> cross-fades between clips, animations and automatic captions.</span><span class="zh" lang="zh-CN"><b>还没有：</b>片段之间的叠化、动画和自动字幕。</span></li>
+    <li><span class="en" lang="en"><b>With an AI,</b> what it looks at goes to its maker. cutpage itself sends nothing.</span><span class="zh" lang="zh-CN"><b>让 AI 来剪时，</b>它看到的画面会发给它的服务商。cutpage 自己不发送任何内容。</span></li>
+  </ul></section>
+</main>
+<footer><div><span class="en" lang="en">Built on <a href="https://mediabunny.dev">Mediabunny</a> (MPL-2.0).</span><span class="zh" lang="zh-CN">基于 <a href="https://mediabunny.dev">Mediabunny</a>（MPL-2.0）。</span><span class="en" lang="en">Pictures: <em>Big Buck Bunny</em>, © Blender Foundation, CC BY 3.0.</span><span class="zh" lang="zh-CN">图中画面：<em>Big Buck Bunny</em>，© Blender Foundation，CC BY 3.0。</span></div></footer>
+<script>document.getElementById("language").onclick = () => { const root = document.documentElement; root.lang = root.lang === "en" ? "zh-CN" : "en"; };</script>
+</body>
+</html>
