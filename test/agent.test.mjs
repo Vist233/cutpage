@@ -78,5 +78,5 @@ test("browsers with WebMCP get the same tools, in the older and the newer form",
 });
 
 test("a person gets the words for their AI", async () => {
-  const { page, errors } = await visit(await newContext()); await page.click("#ai"); assert.match(await page.locator("dialog textarea").inputValue(), /cutpage\.help\(\)/); await page.locator("dialog").getByRole("button", { name: "Close" }).click(); assert.deepEqual(errors, []);
+  const { page, errors } = await visit(await newContext()); await add(page, "rgb.$"); await page.click("#ai"); assert.match(await page.locator("dialog textarea").inputValue(), /cutpage\.help\(\)/); await page.locator("dialog").getByRole("button", { name: "Close" }).click(); assert.deepEqual(errors, []);
 });

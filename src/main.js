@@ -8,6 +8,7 @@ import { Folder, canOpenFolders, allowed, everyMoment } from "./folder.js";
 import { writeEdit, readEdit } from "./edit-file.js";
 import { broken, widen, changes } from "./rules.js";
 import { wordsOf } from "./words.js";
+import { icon } from "./icons.js";
 import { t, code, other, switchLanguage, stepName } from "./text.js";
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,8 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// A button with an icon; its words stay there for screen readers and as a hint where only the icon is shown.
+function name(node, picture, text) { node.replaceChildren(icon(picture), el("span", {}, text)); if (node.matches(".bare, .may")) node.title = text; }
 const PREVIEW_HEIGHT = 540, AHEAD = 1.5, HISTORY = 200, NO_SOUND = 1000, EDGE = 9, BIG_FILE = 900e6;
 let project = emptyProject(), selected = null, now = 0, playing = null, zoom = 0;
 const media = new Map(), readers = new Map(), past = [], future = [], canvas = $("preview"), paint = canvas.getContext("2d", { alpha: false });
@@ -117,7 +120,7 @@ async function newFiles(list, now = false) {
   if (!steady || text === known) return;
   known = text;
   for (const { file } of list) if (!media.has(file.name)) { try { await prepare(file, file.name, true); } catch (error) { report(error); } }
-  drawFiles(); drawButtons(); $("empty").hidden = media.size > 0;
+  drawFiles(); refresh();
 }
 async function answer(here, letter) {
   if (letter.error) return here.answer({ error: letter.error });
@@ -307,7 +310,7 @@ function addText() { change(() => { const item = { id: newId(), at: now, length:
 function noteHere() { change(() => { project.notes.push({ id: newId(), at: now, text: "" }); selected = null; }); [...$("side").querySelectorAll(".note textarea")].at(-1)?.focus(); }
 function drawNotes() {
   let first = true;
-  return project.notes.map((n) => el("div", { className: "note" }, el("div", { className: "row" }, el("button", { className: "plain", onclick: () => goTo(n.at) }, `✎ ${stamp(n.at)}`), el("span", { className: "space" }), el("button", { className: "plain", ariaLabel: t("remove"), onclick: () => change(() => { project.notes = project.notes.filter((x) => x.id !== n.id); }) }, "×")),
+  return project.notes.map((n) => el("div", { className: "note" }, el("div", { className: "row" }, el("button", { className: "plain", onclick: () => goTo(n.at) }, icon("note"), el("time", {}, stamp(n.at))), el("span", { className: "space" }), el("button", { className: "plain", ariaLabel: t("remove"), onclick: () => change(() => { project.notes = project.notes.filter((x) => x.id !== n.id); }) }, icon("close"))),
     el("textarea", { rows: 2, value: n.text, ariaLabel: `${t("noteHere")} ${stamp(n.at)}`, placeholder: t("noteTimeExample"), oninput: (e) => { if (first) { remember(); first = false; } project.notes.find((x) => x.id === n.id).text = e.target.value; drawButtons(); }, onblur: () => { first = true; } })));
 }
 function splitHere() { change(() => { const at = find(selected); const id = ["music", "overlays"].includes(at?.track) ? splitFree(project, at.track, selected, now) : split(project, now); if (id) selected = id; }); }
@@ -319,36 +322,40 @@ function removeSelected() { if (selected) change(() => remove(project, selected)
 const stamp = (s, fine = true) => { const v = Math.max(0, s); return `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")}${fine ? `.${Math.floor((v % 1) * 10)}` : ""}`; };
 function drawButtons() {
   const length = total(project);
-  $("play").textContent = t(playing ? "pause" : "play"); for (const id of ["play", "export", "split", "silence", "record", "note"]) $(id).disabled = !length; $("record").textContent = t(recording ? "recordStop" : "record"); $("record").classList.toggle("hot", Boolean(recording)); $("fresh").disabled = !media.size && !folder;
+  name($("play"), playing ? "pause" : "play", t(playing ? "pause" : "play")); for (const id of ["play", "export", "split", "silence", "record", "note"]) $(id).disabled = !length; name($("record"), "mic", t(recording ? "recordStop" : "record")); $("record").classList.toggle("hot", Boolean(recording)); $("fresh").disabled = !media.size && !folder;
   $("text").disabled = $("subtitles").disabled = !media.size; $("remove").disabled = $("duplicate").disabled = !selected; $("undo").disabled = !past.length; $("redo").disabled = !future.length;
 }
 function drawFiles() {
-  $("files").replaceChildren(...[...media.values()].map((m) => { const picture = el("canvas", { width: 62, height: 40 }); if (m.thumbs[0]) { const p = m.thumbs[Math.min(1, m.thumbs.length - 1)].picture; picture.width = p.width; picture.height = p.height; picture.getContext("2d").drawImage(p, 0, 0); }
-    return el("button", { className: "file", title: `${m.name}\n${t("use")}`, onclick: () => place(m) }, picture, el("span", {}, el("b", {}, m.name), el("span", { className: "soft" }, m.kind === "image" ? `${m.width}×${m.height}` : stamp(m.duration, false)))); }));
+  $("files").replaceChildren(...[...media.values()].map((m) => {
+    const face = el("span", { className: "face" }), thumb = m.thumbs[Math.min(1, m.thumbs.length - 1)]?.picture;
+    if (thumb) { const picture = el("canvas", { width: thumb.width, height: thumb.height }); picture.getContext("2d").drawImage(thumb, 0, 0); face.append(picture); } else if (m.kind === "audio") face.append(icon("music"));
+    return el("button", { className: "file", title: `${m.name}\n${t("use")}`, onclick: () => place(m) }, face, el("b", {}, m.name), el("span", { className: "soft" }, m.kind === "image" ? `${m.width}×${m.height}` : stamp(m.duration, false)));
+  }));
 }
 let lanesMarks = [];
 let scale = 50; // pixels per second
 function measure() { const room = $("scroll").clientWidth - 48, all = Math.max(total(project), ...[...project.music, ...project.overlays].map((m) => m.at + lengthOf(m)), ...project.texts.map((x) => x.at + x.length), 1); scale = Math.max(room / all, 0.5) * (1 + (zoom / 100) ** 2 * Math.max(3, all * 1.6)); scale = Math.min(scale, 400); return all; }
 function drawItem(item, track, at, length) {
-  const m = media.get(item.media), width = Math.max(3, length * scale - (track === "clips" ? 1 : 0));
+  const m = media.get(item.media), width = Math.max(3, length * scale - (track === "clips" ? 2 : 0));
   const node = el("div", { className: `item${item.id === selected ? " on" : ""}${fresh.has(item.id) ? " fresh" : ""}${item.keep ? " kept" : ""}`, style: `left:${16 + at * scale}px;width:${width}px`, onpointerdown: (e) => grab(e, item, track) });
   node.dataset.id = item.id;
   if (m) {
-    const picture = el("canvas", { width: Math.min(6000, Math.ceil(width)), height: { clips: 60, overlays: 40 }[track] || 38 }), c = picture.getContext("2d"), squeeze = picture.width / width, speed = item.speed || 1, h = picture.height;
+    const picture = el("canvas", { width: Math.min(6000, Math.ceil(width)), height: { clips: 78, overlays: 46 }[track] || 42 }), c = picture.getContext("2d"), squeeze = picture.width / width, speed = item.speed || 1, h = picture.height;
     if (track !== "music" && m.thumbs.length) {
       const step = (m.thumbs[0].picture.width / m.thumbs[0].picture.height) * h * squeeze;
       for (let x = 0; x < picture.width; x += step) { const time = item.start + (x / squeeze / scale) * speed; let best = m.thumbs[0]; for (const p of m.thumbs) if (p.time <= time) best = p; c.drawImage(best.picture, x, 0, step, h); }
     }
     if (m.levels) {
-      const tall = { clips: 20, overlays: 12 }[track] || 34, top = track === "music" ? 0.25 : 0.18;
-      if (track !== "music") { c.fillStyle = "#0009"; c.fillRect(0, h - tall, picture.width, tall); }
-      c.fillStyle = track !== "music" ? "#ffd2c8" : "#7fe3c2";
+      const tall = { clips: 26, overlays: 14 }[track] || 34, top = track === "music" ? 0.25 : 0.18;
+      if (track !== "music") { c.fillStyle = "#dbe3df"; c.fillRect(0, h - tall, picture.width, tall); }
+      c.fillStyle = track !== "music" ? "#4a5f57" : "#5fa288";
       for (let x = 0; x < picture.width; x += 2) { const a = Math.floor((item.start + (x / squeeze / scale) * speed) * LEVEL_RATE), b = Math.max(a + 1, Math.floor((item.start + ((x + 2) / squeeze / scale) * speed) * LEVEL_RATE)); let most = 0; for (let k = a; k < b && k < m.levels.length; k++) most = Math.max(most, m.levels[k]); const y = Math.max(1, Math.min(1, Math.sqrt(most * item.volume) / Math.sqrt(top)) * (tall - 3)); c.fillRect(x, h - y, 1.4, y); }
     }
     node.append(picture);
   }
   if (item.between) lanesMarks.push(el("u", { style: `left:${16 + item.between[0] * scale}px;width:${(item.between[1] - item.between[0]) * scale}px`, title: t("between") }));
-  node.append(el("span", {}, `${item.keep ? "🔒 " : ""}${item.silent ? "🔇 " : ""}${item.note ? "✎ " : ""}`, track === "texts" ? item.text : `${m.name}${item.speed && item.speed !== 1 ? ` · ${item.speed}×` : ""}`));
+  const badges = [item.keep && "lock", item.silent && "mute", item.note && "note"].filter(Boolean);
+  node.append(el("u"), el("span", { className: "name" }, track === "texts" ? item.text : `${m.name}${item.speed && item.speed !== 1 ? ` · ${item.speed}×` : ""}`), ...(badges.length ? [el("span", { className: "badges" }, badges.map(icon))] : []));
   return node;
 }
 function fill(track, draw) { lanesMarks = []; const nodes = draw(); $(track).replaceChildren(...lanesMarks, ...nodes); }
@@ -357,7 +364,7 @@ function drawTimeline() {
   $("lanes").style.width = `${all * scale + 48}px`;
   const steps = [0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800], step = steps.find((s) => s * scale > 62) || 3600, marks = [];
   for (let i = 0; i * step <= all && i < 600; i++) marks.push(el("i", { style: `left:${16 + i * step * scale}px` }, stamp(i * step, step < 1)));
-  for (const n of project.notes) marks.push(el("b", { className: "note-mark", style: `left:${16 + n.at * scale}px`, title: n.text }, "✎"));
+  for (const n of project.notes) marks.push(el("b", { className: "note-mark", style: `left:${16 + n.at * scale}px`, title: n.text }, icon("note")));
   $("ruler").replaceChildren(...marks);
   fill("clips", () => layout(project.clips).map((p) => drawItem(p.clip, "clips", p.at, p.length)));
   $("overlays").hidden = !project.overlays.length; fill("overlays", () => project.overlays.map((o) => drawItem(o, "overlays", o.at, lengthOf(o))));
@@ -370,15 +377,28 @@ function drawHead(follow = false) {
   $("head").style.left = `${x - 1}px`; $("time").textContent = `${stamp(now)} / ${stamp(total(project))}`;
   if (follow && (x > box.scrollLeft + box.clientWidth - 40 || x < box.scrollLeft)) box.scrollLeft = x - 80;
 }
-// Nothing is selected: what the video should become, and what an AI did.
+// Nothing is selected: what the person decides, and below it what the AI did.
+const DECIDED = { keep: ["lock", "keepIt"], silent: ["mute", "silent"], between: ["between", "betweenIt"] };
+function drawDecided() {
+  const places = [...layout(project.clips).map((p) => [p.clip, p.at]), ...["overlays", "texts", "music"].flatMap((track) => project[track].map((x) => [x, x.at]))];
+  const rows = places.flatMap(([item, at]) => [...Object.keys(DECIDED).filter((key) => item[key]).map((key) => [item, at, DECIDED[key][0], `${t(DECIDED[key][1])} · ${item.text || media.get(item.media).name}`]), ...(item.note ? [[item, at, "note", item.note]] : [])]);
+  return rows.length ? el("div", { className: "decided" }, rows.map(([item, at, picture, text]) => el("button", { onclick: () => { selected = item.id; now = at; refresh(); } }, icon(picture), el("time", {}, stamp(at, false)), el("span", {}, text)))) : null;
+}
+// The picture of the timeline at a time, small.
+function faceAt(time) {
+  const at = layout(project.clips).find((p) => time < p.at + p.length) || layout(project.clips).at(-1), face = el("canvas", { className: "face", width: 128, height: 76 }), thumbs = at && media.get(at.clip.media).thumbs;
+  if (!thumbs?.length) return face;
+  const inside = at.clip.start + Math.max(0, time - at.at) * at.clip.speed; let best = thumbs[0]; for (const p of thumbs) if (p.time <= inside) best = p;
+  const { width: w, height: h } = best.picture, k = Math.max(128 / w, 76 / h); face.getContext("2d").drawImage(best.picture, (128 - w * k) / 2, (76 - h * k) / 2, w * k, h * k); return face;
+}
 function drawOverview(box) {
   if (box.contains(document.activeElement) && document.activeElement.matches("textarea") && !byAI && box.querySelectorAll(".note").length === project.notes.length) return;
   let first = true;
   const back = steps.map((s, i) => ({ ...s, i })).reverse().slice(0, 40);
-  box.replaceChildren(...[media.size ? el("label", {}, el("span", {}, t("wish")), el("textarea", { id: "wish", rows: 4, value: project.wish, placeholder: t("wishExample"), oninput: (e) => { if (first) { remember(); first = false; } project.wish = e.target.value; drawButtons(); }, onblur: () => { first = true; } })) : null, ...drawNotes(),
-    steps.length ? el("div", { id: "steps" }, el("h2", {}, t("stepsByAI")), el("p", { className: "soft" }, t("stepsText")), el("ol", {}, back.map(({ name, at, about, i }) => el("li", {}, el("button", { className: "plain", onclick: () => goTo(at) }, el("small", {}, stamp(at)), el("span", {}, stepName(name), about ? el("small", {}, about) : null)), el("button", { className: "plain", title: t("takeBackFrom"), ariaLabel: t("takeBackFrom"), onclick: () => takeBack(i) }, "↩")))),
-      el("div", { className: "row" }, el("button", { className: "main", onclick: seen }, t("fine")), el("button", { onclick: () => takeBack(0) }, t("takeBackAll")))) : null,
-    el("p", { className: "soft" }, t("nothing"))].filter(Boolean));
+  box.replaceChildren(...[el("h2", { className: "who" }, t("youDecide")), media.size ? el("label", {}, el("span", {}, t("wish")), el("textarea", { id: "wish", rows: 3, value: project.wish, placeholder: t("wishExample"), oninput: (e) => { if (first) { remember(); first = false; } project.wish = e.target.value; drawButtons(); }, onblur: () => { first = true; } })) : null, drawDecided(), ...drawNotes(),
+    project.clips.length && !steps.length ? el("p", { className: "soft" }, t("nothing")) : null,
+    steps.length ? el("div", { id: "steps" }, el("h2", { className: "who ai" }, t("stepsByAI"), el("small", {}, `${stamp(total(JSON.parse(steps[0].was)))} → ${stamp(total(project))}`)), el("p", { className: "soft" }, t("stepsText")), el("ol", {}, back.map(({ name, at, about, i }) => el("li", {}, el("button", { onclick: () => goTo(at) }, faceAt(at), el("small", {}, stamp(at)), el("span", {}, stepName(name), about ? el("small", {}, about) : null)), el("button", { title: t("takeBackFrom"), ariaLabel: t("takeBackFrom"), onclick: () => takeBack(i) }, icon("undo"))))),
+      el("div", { className: "row" }, el("button", { onclick: () => takeBack(0) }, t("takeBackAll")), el("button", { className: "main", onclick: seen }, t("fine")))) : null].filter(Boolean));
 }
 const opened = new Set(); // parts of the side panel that are unfolded
 function drawSide() {
@@ -389,24 +409,25 @@ function drawSide() {
   const set = (key, value) => { if (first) { stop(); remember(); first = false; } item[key] = value; drawTimeline(); drawButtons(); show(); };
   const slider = (label, key, format, [min, max, step] = LIMITS[key]) => { const value = el("span", {}, format(item[key])); return el("label", {}, el("span", {}, t(label), value), el("input", { type: "range", min, max, step, value: item[key], "data-key": key, ariaLabel: t(label), oninput: (e) => { set(key, Number(e.target.value)); value.textContent = format(item[key]); }, onchange: () => { first = true; } })); };
   const choice = (label, key, values) => el("label", {}, el("span", {}, t(label)), el("select", { "data-key": key, ariaLabel: t(label), onchange: (e) => { set(key, e.target.value); first = true; } }, values.map((v) => el("option", { value: v, selected: v === item[key] }, t(v)))));
-  const press = (label, on, action) => el("button", { ariaPressed: String(Boolean(on)), onclick: () => change(action) }, t(label));
+  const press = (label, on, action, picture) => el("button", { ariaPressed: String(Boolean(on)), onclick: () => change(action) }, icon(picture), t(label));
+  const about = (title, text) => el("div", { className: "about" }, el("button", { className: "plain", title: t("backToAll"), ariaLabel: t("backToAll"), onclick: () => { selected = null; refresh(); } }, icon("back")), el("div", {}, el("h2", {}, t(title)), text ? el("p", { className: "soft" }, text) : null));
   const mine = () => {
     const place = track === "clips" ? layout(project.clips).find((p) => p.clip === item) : { at: item.at, length: track === "texts" ? item.length : lengthOf(item) }, tenth = (v) => Math.round(v * 10) / 10;
     const edge = (i) => el("input", { type: "number", min: 0, step: 0.1, value: item.between[i], ariaLabel: t(i ? "betweenTo" : "betweenFrom"), onchange: (e) => change(() => { const v = Math.max(0, Number(e.target.value) || 0); item.between = i ? [item.between[0], Math.max(v, item.between[0] + 0.1)] : [Math.min(v, item.between[1] - 0.1), item.between[1]]; }) });
-    return [el("div", { className: "row wrap" }, track !== "texts" && media.get(item.media).audio ? press("silent", item.silent, () => { item.silent = !item.silent; item.volume = item.silent ? 0 : 1; }) : null, press("keepIt", item.keep, () => { item.keep = !item.keep; }), press("betweenIt", item.between, () => { item.between = item.between ? undefined : [Math.floor(place.at * 10) / 10, tenth(place.at + place.length + 0.05)]; })),
+    return [el("div", { className: "decide" }, track !== "texts" && media.get(item.media).audio ? press("silent", item.silent, () => { item.silent = !item.silent; item.volume = item.silent ? 0 : 1; }, "mute") : null, press("keepIt", item.keep, () => { item.keep = !item.keep; }, "lock"), press("betweenIt", item.between, () => { item.between = item.between ? undefined : [Math.floor(place.at * 10) / 10, tenth(place.at + place.length + 0.05)]; }, "between")),
       item.between ? el("div", { className: "row edges" }, edge(0), "–", edge(1), t("seconds")) : null,
       el("label", {}, el("span", {}, t("note")), el("textarea", { "data-key": "note", rows: 2, value: item.note || "", ariaLabel: t("note"), placeholder: t("noteExample"), oninput: (e) => set("note", e.target.value), onchange: () => { first = true; } }))];
   };
   const fine = (...inside) => el("details", { open: opened.has("fine") || (!folder && !opened.has("closed")), ontoggle: (e) => { if (e.target !== e.currentTarget) return; if (e.target.open) { opened.add("fine"); opened.delete("closed"); } else { opened.delete("fine"); opened.add("closed"); } } }, el("summary", {}, t("fineTuning")), inside);
   const percent = (v) => `${Math.round(v * 100)}%`;
-  if (track === "texts") box.replaceChildren(...[el("h2", {}, t("text")), el("textarea", { id: "words", "data-key": "text", rows: 3, value: item.text, ariaLabel: t("text"), oninput: (e) => set("text", e.target.value), onchange: () => { first = true; } }), ...mine(), fine(slider("size", "size", percent, LIMITS.textSize), choice("style", "style", ["outline", "box", "plain"]),
+  if (track === "texts") box.replaceChildren(...[about("text"), el("textarea", { id: "words", "data-key": "text", rows: 3, value: item.text, ariaLabel: t("text"), oninput: (e) => set("text", e.target.value), onchange: () => { first = true; } }), ...mine(), fine(slider("size", "size", percent, LIMITS.textSize), choice("style", "style", ["outline", "box", "plain"]),
     el("label", {}, el("span", {}, t("color")), el("input", { type: "color", "data-key": "color", value: item.color, ariaLabel: t("color"), oninput: (e) => set("color", e.target.value), onchange: () => { first = true; } })), el("p", { className: "soft" }, t("drag")),
     project.texts.length > 1 ? el("button", { onclick: () => change(() => { const { size, color, style, x, y } = item; for (const other of project.texts) Object.assign(other, { size, color, style, x, y }); }) }, t("allTexts")) : null, el("button", { onclick: () => save(new Blob([writeSubtitles(project.texts)], { type: "text/plain" }), "subtitles.srt") }, t("saveSubtitles")))].flat().filter(Boolean));
   else {
     const m = media.get(item.media);
     const picture = track !== "music", fold = (name, ...inside) => el("details", { open: opened.has(name), ontoggle: (e) => { if (e.target.open) opened.add(name); else opened.delete(name); } }, el("summary", {}, t(name)), inside);
     const act = (label, action, more) => el("button", { onclick: () => change(action), ...more }, t(label)), seconds = (v) => `${v} ${t("seconds")}`;
-    box.replaceChildren(...[el("h2", {}, t({ clips: "clip", overlays: "overlay", music: "music" }[track])), el("p", { className: "soft", style: "overflow-wrap:anywhere" }, m.name), mine(), fine(picture && m.kind === "video" ? slider("speed", "speed", (v) => `${v}×`) : null, m.audio ? slider("volume", "volume", percent) : null, track === "clips" ? choice("fit", "fit", ["contain", "blur", "cover"]) : null, track === "overlays" ? slider("size", "size", percent) : null,
+    box.replaceChildren(...[about({ clips: "clip", overlays: "overlay", music: "music" }[track], m.name), mine(), fine(picture && m.kind === "video" ? slider("speed", "speed", (v) => `${v}×`) : null, m.audio ? slider("volume", "volume", percent) : null, track === "clips" ? choice("fit", "fit", ["contain", "blur", "cover"]) : null, track === "overlays" ? slider("size", "size", percent) : null,
       slider("fadeIn", "fadeIn", seconds), slider("fadeOut", "fadeOut", seconds),
       picture ? fold("frame", track === "clips" ? [slider("closer", "zoom", (v) => `${v}×`), slider("across", "x", percent), slider("down", "y", percent)] : null, el("div", { className: "row" }, act("turn", () => { item.turn = (item.turn + 90) % 360; }), act("mirror", () => { item.mirror = !item.mirror; }, { ariaPressed: String(item.mirror) }))) : null,
       picture ? fold("colors", slider("bright", "bright", percent), slider("contrast", "contrast", percent), slider("saturation", "color", percent)) : null,
@@ -525,17 +546,37 @@ async function runExport(height, rate) {
 
 function labels() {
   document.documentElement.lang = code();
-  for (const id of ["add", "export", "split", "duplicate", "remove", "silence", "text", "subtitles", "undo", "redo", "fresh", "ai"]) $(id).textContent = t(id); $("note").textContent = t("noteHere");
-  $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play");
-  $("empty").children[0].textContent = t("drop"); $("empty").children[1].textContent = "VideoEncoder" in window ? t("dropText") : t("noWebCodecs"); $("empty").children[2].textContent = t("add");
-  $("folder").hidden = $("empty-folder").hidden = !canOpenFolders(); $("folder").textContent = folder ? `📁 ${folder.name}` : before ? `${t("goOn")} ${before.name}` : t("openFolder"); $("folder").disabled = Boolean(folder); $("empty-folder").textContent = before && !folder ? `${t("goOn")} ${before.name}` : t("openFolder"); $("empty-folder").title = t("folderText");
-  if (folder) { $("fresh").textContent = t("closeFolder"); $("empty").children[0].textContent = t("emptyFolder"); $("empty").children[1].textContent = ""; $("empty-folder").hidden = true; }
-  $("ratios").replaceChildren(...Object.keys(RATIOS).map((r) => el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, r)));
+  for (const [id, picture, word = id] of [["add", "plus"], ["export", "export"], ["split", "split"], ["duplicate", "copy"], ["remove", "trash"], ["silence", "pauses"], ["text", "text"], ["subtitles", "subtitles"], ["undo", "undo"], ["redo", "redo"], ["note", "note", "noteHere"], ["ai", "spark"]]) name($(id), picture, t(word));
+  $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = $("zoom").title = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play"); $("fresh").textContent = t(folder ? "closeFolder" : "fresh");
+  const goOn = before && !folder ? `${t("goOn")} ${before.name}` : null;
+  $("folder").hidden = $("empty-folder").hidden = !canOpenFolders(); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
+  document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0);
+  if (!media.size) drawStart(goOn);
+  $("ratios").replaceChildren(...Object.entries(RATIOS).map(([r]) => { const [w, h] = r.split(":"); return el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, el("i", { style: `aspect-ratio:${w}/${h}` }), r); }));
+}
+// The first page. The strip shows the idea: the AI cuts the pauses, but not the one that the person wants to keep.
+const STRIP = [120, -46, 88, -30, 150, 120, 96, -54, 78];
+function drawStart(goOn) {
+  const [large, fine] = t("idea").split("|"), can = "VideoEncoder" in window;
+  if (folder) $("empty").children[0].textContent = t("emptyFolder"); else $("empty").children[0].replaceChildren(large, el("br"), el("em", {}, fine));
+  $("empty").children[1].textContent = can ? (folder ? "" : t("dropText")) : t("noWebCodecs"); $("empty-folder").hidden ||= Boolean(folder); $("idea").hidden = Boolean(folder); $("sample").hidden = !can || Boolean(folder);
+  name($("empty-folder"), "folder", goOn ?? t("startFolder")); $("empty-folder").title = t("folderText"); name($("empty-add"), "plus", t($("empty-folder").hidden ? "add" : "startAlone")); $("sample").textContent = t("sample");
+  const [lines, film, key] = $("idea").children; if (key.dataset.language === code()) return;
+  key.dataset.language = code(); key.children[0].textContent = t("ideaYou"); key.children[1].textContent = t("ideaAI");
+  film.replaceChildren(...STRIP.map((w, i) => { const hold = i === 5, node = el("span", { className: hold ? "hold" : w < 0 ? "pause" : "", style: `--w:${Math.abs(w)}px;width:${Math.abs(w)}px` }, hold ? [icon("lock"), t("keepIt")] : null); if (w > 0 && !hold) node.style.setProperty("--wave", wave(w, i)); return node; }));
+  lines.replaceChildren(...STRIP.filter((w) => w > 0).map((w, i) => el("span", { style: `width:${w - (i === 3 ? 0 : 16)}px;margin:0 ${i === 3 ? 0 : 8}px;${i === 3 ? "visibility:hidden" : `animation-delay:${i * 0.12}s`}` })));
+}
+function wave(width, seed) { let bars = ""; for (let x = 5; x < width - 4; x += 5) { const h = 8 + 40 * Math.abs(Math.sin(x * 0.17 + seed) * Math.cos(x * 0.061 + seed * 2)); bars += `<rect x="${x}" y="${(50 - h) / 2}" width="2.400" height="${h.toFixed(1)}" rx="1.200"/>`; } return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 50" fill="#3d5149">${bars}</svg>`)}")`; }
+// A real recording to try the editor with. It is fetched only when somebody asks for it.
+const SAMPLE = "samples/moon.mp4", ELSEWHERE = "https://raw.githubusercontent.com/Vist233/cutpage/main/";
+async function openSample() {
+  $("sample").disabled = true; say(t("sampleComes"));
+  try { const answer = await fetch(location.protocol.startsWith("http") ? SAMPLE : ELSEWHERE + SAMPLE); if (!answer.ok) throw new Error(`HTTP ${answer.status}`); await addFiles([new File([await answer.blob()], "moon.mp4", { type: "video/mp4" })]); $("message").hidden = true; selected = null; refresh(); } catch (error) { report(error); say(t("sampleFailed")); }
+  $("sample").disabled = false;
 }
 
-
 const choose = (accept) => { $("file").accept = accept; $("file").click(); }, every = $("file").accept;
-$("add").onclick = $("empty").children[2].onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
+$("sample").onclick = openSample; $("add").onclick = $("empty-add").onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
 $("file").onchange = async () => { const files = [...$("file").files]; $("file").value = ""; await addFiles(files); };
 $("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
 $("undo").onclick = () => travel(past, future); $("redo").onclick = () => travel(future, past); $("language").onclick = () => { switchLanguage(); refresh(); drawFiles(); };

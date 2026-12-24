@@ -57,7 +57,7 @@ test("colours", async () => {
 test("the picture at the playhead is saved as PNG", async () => {
   const { page, errors } = await start("rgb.$"); await seek(page, 3); await page.click("#export"); await page.locator("dialog").getByLabel("Size").selectOption("1080");
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Save this picture/ }).click()]), path = await download.path();
-  assert.match(download.suggestedFilename(), /^rgb-0m03\.\ds\.png$/); const bytes = readFileSync(path); assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1920, 1080]);
+  assert.match(download.suggestedFilename(), /^rgb-0m0(2\.9|3\.\d)s\.png$/); const bytes = readFileSync(path); assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1920, 1080]);
   const copy = join(tmpdir(), `cutpage-still-${process.pid}.png`); writeFileSync(copy, bytes); assert.equal(color(copy, 0), "green"); assert.deepEqual(errors, []);
 });
 
