@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as p from "../src/project.js";
+const { emptyProject, strength, fadesOf, split, splitFree, lift, lower, picturesAt, total } = p;
 
 const clip = (id, start, end, speed = 1) => ({ id, media: "m", start, end, speed, volume: 1, fit: "contain" });
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} is not ${b}`);
@@ -49,4 +50,17 @@ test("subtitles", () => {
 });
 test("sizes are even and follow the short side", () => {
   assert.deepEqual(p.sizeFor("16:9", 1080), [1920, 1080]); assert.deepEqual(p.sizeFor("9:16", 720), [720, 1280]); assert.deepEqual(p.sizeFor("4:5", 1080), [1080, 1350]);
+});
+test("fades follow the ends of a piece when it is cut", () => {
+  const p = emptyProject(); p.clips.push({ ...clip("a", 0, 10), fadeIn: 1, fadeOut: 2 });
+  assert.deepEqual([0, 0.5, 5, 9, 10].map((s) => strength(p.clips[0], 0, s)), [0, 0.5, 1, 0.5, 0]);
+  split(p, 5); assert.deepEqual(p.clips.map((c) => [c.fadeIn, c.fadeOut]), [[1, 0], [0, 2]]);
+  assert.deepEqual(fadesOf({ start: 0, end: 1, fadeIn: 3, fadeOut: 1 }), [0.75, 0.25]);
+});
+test("a picture on top keeps its time and comes back", () => {
+  const p = emptyProject(); p.clips.push(clip("a", 0, 4), clip("b", 0, 3), clip("c", 0, 5));
+  lift(p, "b"); assert.deepEqual([p.clips.length, p.overlays[0].at, total(p)], [2, 4, 9]);
+  assert.deepEqual(picturesAt(p, 5).map((x) => [x.item.id, x.time]), [["c", 1], ["b", 1]]);
+  splitFree(p, "overlays", "b", 5); assert.deepEqual(p.overlays.map((o) => [o.at, o.start, o.end]), [[4, 0, 1], [5, 1, 3]]);
+  lower(p, "b"); assert.deepEqual([p.clips.length, p.overlays.length], [3, 1]); assert.ok(!("at" in p.clips[2]));
 });

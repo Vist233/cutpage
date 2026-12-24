@@ -3,7 +3,7 @@
 # cutpage
 
 **A video editor in one HTML file.**<br>
-No install. No account. No upload. No watermark. 660 KB.
+No install. No account. No upload. No watermark. 670 KB.
 
 English | [简体中文](README.zh-CN.md)
 
@@ -23,25 +23,30 @@ It also works without the internet. Your files never leave your computer.
 - **Cut, trim, reorder, join** clips on a timeline, with pictures and sound waves. Undo everything.
 - **Cut silences.** One click finds the pauses in a talk or screen recording and removes them. You choose how quiet and how long.
 - **Text and subtitles.** Drag text where you want it. Open and save `.srt` and `.vtt`.
-- **Music and photos.** Put a song under the clips, set each volume.
+- **Picture on top.** Lay a video, photo or logo over the others, drag it into place, resize it.
+- **Crop, turn, mirror, fade, colours.** Zoom into a clip, turn a sideways phone video, set brightness, contrast and saturation.
+- **Music, photos, your voice.** Put a song under the clips, or record yourself while the video plays.
 - **Speed** from a quarter to four times.
 - **16:9, 9:16, 1:1, 4:5** with one click. Fill the frame, or show the whole picture on a soft background.
-- **Export** MP4 in 720p to 4K, at 24 to 60 frames a second. Encoding is done by your own browser, with the graphics card when it can.
+- **It keeps your work.** Close the tab, open the file again, and go on.
+- **Export** MP4 in 720p to 4K, at 24 to 60 frames a second. Encoding is done by your own browser, with the graphics card when it can. Or save one picture as PNG.
 - English and Chinese.
 
 | Key | Does | Key | Does |
 |---|---|---|---|
 | Space | play, pause | ← → | one frame (with Shift: one second) |
 | S | split at the playhead | Ctrl/⌘ Z | undo (with Shift: redo) |
-| Delete | delete the selected piece | Ctrl/⌘ wheel | zoom the timeline |
+| D | copy the selected piece | Ctrl/⌘ wheel | zoom the timeline |
+| Delete | delete the selected piece | | |
 
 ## Good to know
 
 - **Browsers.** Tested automatically in Chrome and Firefox. Safari is untested. Phones are too small for it.
 - **Formats.** MP4, MOV, WebM, MKV, MP3, WAV, OGG, FLAC and more, as far as your browser can decode them. HEVC from iPhones depends on the computer.
 - **Sound.** Where the browser cannot write AAC (Chrome on Linux, Firefox), the MP4 gets Opus sound. Most players are fine with that, some phones and editors are not.
-- **Nothing is saved between visits yet.** Finish and export before you close the tab; it warns you.
-- One video track, no transitions, effects or automatic captions. If you need those, use [OpenCut](https://github.com/OpenCut-app/OpenCut), Kdenlive or DaVinci Resolve.
+- **Where your work is kept.** In this browser, with a copy of the files, so large videos need that much free space. One edit at a time; *New* removes it. A private window keeps nothing, and the
+  page says so. The export is the only copy outside the browser.
+- No cross-fades between clips, animations or automatic captions. If you need those, use [OpenCut](https://github.com/OpenCut-app/OpenCut), Kdenlive or DaVinci Resolve.
 - Speed changes the pitch of the sound.
 - How fast is it? A 33-second 1080p trailer became a 720p MP4 in 22 seconds on 8 cloud processor cores without a graphics card (`node test/speed.mjs`).
 

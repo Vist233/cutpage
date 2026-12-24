@@ -10,13 +10,13 @@
 </head>
 <body>
 <header id="top"><svg viewBox="0 0 64 64" width="26"><rect width="64" height="64" rx="15" fill="#ff5a3c"/><path d="M14 20h14v24H14zM36 20h14v24H36z" fill="#fff"/><path d="M32 10v44" stroke="#fff" stroke-width="3" stroke-dasharray="5 4"/></svg><b>cutpage</b>
-  <span class="space"></span><span id="ratios" class="switch"></span><span class="space"></span><button id="language" class="plain"></button><button id="export" class="main"></button></header>
+  <span class="space"></span><span id="ratios" class="switch"></span><span class="space"></span><button id="fresh" class="plain"></button><button id="language" class="plain"></button><button id="export" class="main"></button></header>
 <section id="library"><button id="add" class="wide"></button><input type="file" id="file" multiple hidden accept="video/*,audio/*,image/*,.srt,.vtt,.mkv"><div id="files"></div></section>
 <section id="stage"><div id="frame"><canvas id="preview" tabindex="0"></canvas></div><div id="empty"><h1></h1><p></p><button class="main"></button></div><p id="message" role="status" hidden></p></section>
 <section id="side"></section>
 <section id="bench">
-  <div id="tools"><button id="play" class="main"></button><span id="time"></span><button id="split"></button><button id="remove"></button><button id="silence"></button><button id="text"></button><button id="subtitles"></button><span class="space"></span><button id="undo"></button><button id="redo"></button><label><span id="zoom-label"></span><input type="range" id="zoom" min="0" max="100" value="0"></label></div>
-  <div id="scroll"><div id="lanes"><div id="ruler"></div><div id="texts" class="lane"></div><div id="clips" class="lane"></div><div id="music" class="lane"></div><div id="head"></div><div id="mark" hidden></div></div></div>
+  <div id="tools"><button id="play" class="main"></button><span id="time"></span><button id="split"></button><button id="duplicate"></button><button id="remove"></button><button id="silence"></button><button id="text"></button><button id="subtitles"></button><button id="record"></button><span class="space"></span><button id="undo"></button><button id="redo"></button><label><span id="zoom-label"></span><input type="range" id="zoom" min="0" max="100" value="0"></label></div>
+  <div id="scroll"><div id="lanes"><div id="ruler"></div><div id="texts" class="lane"></div><div id="overlays" class="lane" hidden></div><div id="clips" class="lane"></div><div id="music" class="lane"></div><div id="head"></div><div id="mark" hidden></div></div></div>
 </section>
 <dialog id="dialog"></dialog>
 <script type="module">/*SCRIPT*/</script>

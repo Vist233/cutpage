@@ -1,14 +1,14 @@
 // Writes the finished video in the browser.
 import { Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget, StreamTarget, CanvasSource, AudioBufferSource, getFirstEncodableVideoCodec, getFirstEncodableAudioCodec } from "mediabunny";
 import { FrameReader, placeSound } from "./media.js";
-import { layout, total, clipAt, sizeFor } from "./project.js";
+import { layout, total, picturesAt, sizeFor } from "./project.js";
 import { drawMoment } from "./picture.js";
 
 const SOUND_RATE = 48000, SOUND_BLOCK = 10;
 export const bitrateFor = (w, h, rate) => Math.round(w * h * rate * 0.14);
 
 export function soundPieces(project, media) {
-  return [...layout(project.clips).map(({ clip, at }) => ({ ...clip, at, media: media.get(clip.media) })), ...project.music.map((m) => ({ ...m, speed: 1, media: media.get(m.media) }))].filter((p) => p.media.audio);
+  return [...layout(project.clips).map(({ clip, at }) => ({ ...clip, at, media: media.get(clip.media) })), ...project.overlays.map((o) => ({ ...o, media: media.get(o.media) })), ...project.music.map((m) => ({ ...m, speed: 1, media: media.get(m.media) }))].filter((p) => p.media.audio);
 }
 export async function chooseFormat(width, height, bitrate) {
   const options = { width, height, bitrate }, sound = { numberOfChannels: 2, sampleRate: SOUND_RATE, bitrate: 192_000 };
@@ -16,6 +16,17 @@ export async function chooseFormat(width, height, bitrate) {
   if (h264) return { ending: "mp4", video: h264, audio: await getFirstEncodableAudioCodec(["aac", "opus"], sound) };
   const open = await getFirstEncodableVideoCodec(["vp9", "vp8"], options);
   return open && { ending: "webm", video: open, audio: await getFirstEncodableAudioCodec(["opus"], sound) };
+}
+
+const newReader = (item, media, w, h) => new FrameReader(media.get(item.media), Math.max(w, h) * (item.fit === "contain" ? 1 : 2) * item.zoom);
+// The picture at `time` as a PNG file.
+export async function takePicture(project, media, time, height) {
+  const [w, h] = sizeFor(project.ratio, height), canvas = new OffscreenCanvas(w, h), readers = new Map();
+  try {
+    for (const p of picturesAt(project, time)) { const r = newReader(p.item, media, w, h); readers.set(p.item.id, r); await r.seek(p.time); }
+    drawMoment(canvas.getContext("2d", { alpha: false }), project, time, (item) => readers.get(item.id));
+    return await canvas.convertToBlob({ type: "image/png" });
+  } finally { for (const r of readers.values()) r.close(); }
 }
 
 // `writable` is optional: a stream to a file on disk for long videos. Returns a Blob when it is missing.
@@ -42,12 +53,11 @@ export async function exportVideo(project, media, { height, rate, writable, sign
     const frames = Math.max(1, Math.round(length * rate));
     for (let i = 0; i < frames; i++) {
       signal?.throwIfAborted();
-      const time = i / rate, place = clipAt(project.clips, time);
+      const time = i / rate, seen = picturesAt(project, time);
       if (sound && time >= heard && heard < length) await addSound();
-      if (place) {
-        if (!reader(place.clip)) { for (const [id, r] of readers) { r.close(); readers.delete(id); } readers.set(place.clip.id, new FrameReader(media.get(place.clip.media), Math.max(w, h) * (place.clip.fit === "contain" ? 1 : 2))); }
-        await reader(place.clip).seek(place.clip.start + (time - place.at) * place.clip.speed);
-      }
+      for (const [id, r] of readers) if (!seen.some((p) => p.item.id === id)) { r.close(); readers.delete(id); }
+      for (const { item } of seen) if (!reader(item)) readers.set(item.id, newReader(item, media, w, h));
+      await Promise.all(seen.map((p) => reader(p.item).seek(p.time)));
       drawMoment(context, project, time, reader);
       await picture.add(time, 1 / rate);
       if (i % 5 === 0) progress?.(i / frames);

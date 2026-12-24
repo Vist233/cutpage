@@ -1,12 +1,12 @@
 // Opening files and reading pictures and sound from them.
 import { Input, ALL_FORMATS, BlobSource, CanvasSink, AudioBufferSink } from "mediabunny";
-import { newId } from "./project.js";
+import { newId, lengthOf, strength, fadesOf } from "./project.js";
 
 export const LEVEL_RATE = 50; // loudness values per second
 const IMAGE_LENGTH = 4, IMAGE_LONGEST = 3600, BLOCK = 1; // seconds
 
-export async function openMedia(file) {
-  const media = { id: newId(), name: file.name, base: 0, width: 0, height: 0, thumbs: [], levels: null };
+export async function openMedia(file, id = newId()) {
+  const media = { id, name: file.name, base: 0, width: 0, height: 0, thumbs: [], levels: null };
   if (file.type.startsWith("image/")) {
     const picture = await createImageBitmap(file);
     return Object.assign(media, { kind: "image", picture, width: picture.width, height: picture.height, duration: IMAGE_LONGEST, firstLength: IMAGE_LENGTH });
@@ -99,15 +99,16 @@ async function* blocks(sink, from, to) {
 }
 
 // Places the sound of one piece of the timeline on an audio context.
-// piece = { media, at, start, end, speed, volume }; timeline second `from` sounds at context time `zero`; nothing after `until` is needed.
+// piece = { media, at, start, end, speed, volume, fadeIn, fadeOut }; timeline second `from` sounds at context time `zero`; nothing after `until` is needed.
 const FADE = 0.004; // seconds; hides the click of a hard cut
 export async function placeSound(context, output, piece, from, until, zero, wait) {
   const { media, at, start, end, speed, volume } = piece, stop = Math.min(at + (end - start) / speed, until);
   if (stop <= from || at >= until || !media.audio || volume === 0) return;
-  const first = Math.max(at, from), when = (t) => zero + t - from, gain = new GainNode(context, { gain: volume });
+  const first = Math.max(at, from), when = (t) => zero + t - from, gain = new GainNode(context, { gain: 0 });
   gain.connect(output);
-  if (first === at) { gain.gain.setValueAtTime(0, when(at)); gain.gain.linearRampToValueAtTime(volume, when(at) + FADE); }
-  if (stop < until) { gain.gain.setValueAtTime(volume, Math.max(when(first) + FADE, when(stop) - FADE)); gain.gain.linearRampToValueAtTime(0, when(stop)); }
+  const loud = (t) => volume * strength(piece, at, t, FADE), [rise, fall] = fadesOf(piece, FADE), ends = at + lengthOf(piece);
+  gain.gain.setValueAtTime(loud(first), when(first));
+  for (const t of [at + rise, ends - fall, stop]) if (t > first && t <= stop) gain.gain.linearRampToValueAtTime(loud(t), when(t));
   const source = (t) => start + (t - at) * speed;
   for await (const { buffer, time } of blocks(new AudioBufferSink(media.audio), source(first) + media.base, source(stop) + media.base)) {
     const begins = time - media.base, offset = Math.max(0, source(first) - begins), length = Math.min(buffer.duration, source(stop) - begins) - offset;
