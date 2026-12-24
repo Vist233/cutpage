@@ -19,13 +19,18 @@ export async function chooseFormat(width, height, bitrate) {
 }
 
 const newReader = (item, media, w, h) => new FrameReader(media.get(item.media), Math.max(w, h) * (item.fit === "contain" ? 1 : 2) * item.zoom);
-// The picture at `time` as a PNG file.
-export async function takePicture(project, media, time, height) {
-  const [w, h] = sizeFor(project.ratio, height), canvas = new OffscreenCanvas(w, h), readers = new Map();
+// The pictures at the given times (in rising order), each on its own canvas.
+export async function takePictures(project, media, times, height) {
+  const [w, h] = sizeFor(project.ratio, height), readers = new Map(), pictures = [];
   try {
-    for (const p of picturesAt(project, time)) { const r = newReader(p.item, media, w, h); readers.set(p.item.id, r); await r.seek(p.time); }
-    drawMoment(canvas.getContext("2d", { alpha: false }), project, time, (item) => readers.get(item.id));
-    return await canvas.convertToBlob({ type: "image/png" });
+    for (const time of times) {
+      const seen = picturesAt(project, time), canvas = new OffscreenCanvas(w, h);
+      for (const [id, r] of readers) if (!seen.some((p) => p.item.id === id)) { r.close(); readers.delete(id); }
+      for (const p of seen) { if (!readers.has(p.item.id)) readers.set(p.item.id, newReader(p.item, media, w, h)); await readers.get(p.item.id).seek(p.time); }
+      drawMoment(canvas.getContext("2d", { alpha: false }), project, time, (item) => readers.get(item.id));
+      pictures.push(canvas);
+    }
+    return pictures;
   } finally { for (const r of readers.values()) r.close(); }
 }
 

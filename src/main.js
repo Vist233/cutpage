@@ -1,7 +1,8 @@
-import { emptyProject, layout, lengthOf, total, picturesAt, split, splitFree, duplicate, lift, lower, LOOK, trim, reorder, remove, cutSilence, readSubtitles, writeSubtitles, sizeFor, newId, RATIOS } from "./project.js";
+import { emptyProject, layout, lengthOf, total, picturesAt, split, splitFree, duplicate, lift, lower, LOOK, LIMITS, trim, reorder, remove, cutSilence, readSubtitles, writeSubtitles, sizeFor, newId, RATIOS } from "./project.js";
 import { openMedia, loadThumbs, loadLevels, FrameReader, placeSound, LEVEL_RATE } from "./media.js";
 import { drawMoment, drawText, textsAt, overlayBox } from "./picture.js";
-import { exportVideo, takePicture, soundPieces, bitrateFor } from "./export.js";
+import { exportVideo, takePictures, soundPieces, bitrateFor } from "./export.js";
+import { offerTools } from "./agent.js";
 import { openStore } from "./store.js";
 import { t, code, other, switchLanguage } from "./text.js";
 
@@ -44,6 +45,13 @@ function newDialog() {
     $("dialog").close(); project = emptyProject(); selected = null; now = 0; past.length = future.length = 0; media.clear();
     refresh(); drawFiles(); await files; await store?.clear().catch(complain); kept = "";
   } }, t("fresh")))));
+}
+
+const AI_PROMPT = "Edit a video for me in cutpage, the page that is open in the browser. Run `cutpage.help()` in the page first; it explains the tools. Then ask me what I want.";
+function aiDialog() {
+  stop();
+  const copy = el("button", { className: "main", onclick: async () => { await navigator.clipboard.writeText(AI_PROMPT).catch(report); copy.textContent = t("copied"); } }, t("copyPrompt"));
+  dialog(el("div", { className: "body" }, el("h2", {}, t("ai")), el("p", {}, t("aiText")), el("textarea", { readOnly: true, rows: 4, value: AI_PROMPT, ariaLabel: t("ai") }), el("p", { className: "soft" }, t("aiNote")), el("div", { className: "row" }, closeButton(), copy)));
 }
 
 // Changing the edit
@@ -231,20 +239,20 @@ function drawSide() {
   const { item, track } = found;
   let fresh = true; // one step of undo for one movement of a slider
   const set = (key, value) => { if (fresh) { stop(); remember(); fresh = false; } item[key] = value; drawTimeline(); drawButtons(); show(); };
-  const slider = (label, key, min, max, step, format) => { const value = el("span", {}, format(item[key])); return el("label", {}, el("span", {}, t(label), value), el("input", { type: "range", min, max, step, value: item[key], ariaLabel: t(label), oninput: (e) => { set(key, Number(e.target.value)); value.textContent = format(item[key]); }, onchange: () => { fresh = true; } })); };
-  const choice = (label, key, values) => el("label", {}, el("span", {}, t(label)), el("select", { ariaLabel: t(label), onchange: (e) => { set(key, e.target.value); fresh = true; } }, values.map((v) => el("option", { value: v, selected: v === item[key] }, t(v)))));
+  const slider = (label, key, format, [min, max, step] = LIMITS[key]) => { const value = el("span", {}, format(item[key])); return el("label", {}, el("span", {}, t(label), value), el("input", { type: "range", min, max, step, value: item[key], "data-key": key, ariaLabel: t(label), oninput: (e) => { set(key, Number(e.target.value)); value.textContent = format(item[key]); }, onchange: () => { fresh = true; } })); };
+  const choice = (label, key, values) => el("label", {}, el("span", {}, t(label)), el("select", { "data-key": key, ariaLabel: t(label), onchange: (e) => { set(key, e.target.value); fresh = true; } }, values.map((v) => el("option", { value: v, selected: v === item[key] }, t(v)))));
   const percent = (v) => `${Math.round(v * 100)}%`;
-  if (track === "texts") box.replaceChildren(...[el("h2", {}, t("text")), el("textarea", { id: "words", rows: 3, value: item.text, ariaLabel: t("text"), oninput: (e) => set("text", e.target.value), onchange: () => { fresh = true; } }), slider("size", "size", 0.03, 0.25, 0.005, percent), choice("style", "style", ["outline", "box", "plain"]),
-    el("label", {}, el("span", {}, t("color")), el("input", { type: "color", value: item.color, ariaLabel: t("color"), oninput: (e) => set("color", e.target.value), onchange: () => { fresh = true; } })), el("p", { className: "soft" }, t("drag")),
+  if (track === "texts") box.replaceChildren(...[el("h2", {}, t("text")), el("textarea", { id: "words", "data-key": "text", rows: 3, value: item.text, ariaLabel: t("text"), oninput: (e) => set("text", e.target.value), onchange: () => { fresh = true; } }), slider("size", "size", percent, LIMITS.textSize), choice("style", "style", ["outline", "box", "plain"]),
+    el("label", {}, el("span", {}, t("color")), el("input", { type: "color", "data-key": "color", value: item.color, ariaLabel: t("color"), oninput: (e) => set("color", e.target.value), onchange: () => { fresh = true; } })), el("p", { className: "soft" }, t("drag")),
     project.texts.length > 1 ? el("button", { onclick: () => change(() => { const { size, color, style, x, y } = item; for (const other of project.texts) Object.assign(other, { size, color, style, x, y }); }) }, t("allTexts")) : null, el("button", { onclick: () => save(new Blob([writeSubtitles(project.texts)], { type: "text/plain" }), "subtitles.srt") }, t("saveSubtitles"))].filter(Boolean));
   else {
     const m = media.get(item.media);
     const picture = track !== "music", fold = (name, ...inside) => el("details", { open: opened.has(name), ontoggle: (e) => { if (e.target.open) opened.add(name); else opened.delete(name); } }, el("summary", {}, t(name)), inside);
     const press = (label, action, more) => el("button", { onclick: () => change(action), ...more }, t(label)), seconds = (v) => `${v} ${t("seconds")}`;
-    box.replaceChildren(...[el("h2", {}, t({ clips: "clip", overlays: "overlay", music: "music" }[track])), el("p", { className: "soft", style: "overflow-wrap:anywhere" }, m.name), picture && m.kind === "video" ? slider("speed", "speed", 0.25, 4, 0.05, (v) => `${v}×`) : null, m.audio ? slider("volume", "volume", 0, 2, 0.05, percent) : null, track === "clips" ? choice("fit", "fit", ["contain", "blur", "cover"]) : null, track === "overlays" ? slider("size", "size", 0.1, 1, 0.01, percent) : null,
-      slider("fadeIn", "fadeIn", 0, 5, 0.1, seconds), slider("fadeOut", "fadeOut", 0, 5, 0.1, seconds),
-      picture ? fold("frame", track === "clips" ? [slider("closer", "zoom", 1, 4, 0.05, (v) => `${v}×`), slider("across", "x", 0, 1, 0.01, percent), slider("down", "y", 0, 1, 0.01, percent)] : null, el("div", { className: "row" }, press("turn", () => { item.turn = (item.turn + 90) % 360; }), press("mirror", () => { item.mirror = !item.mirror; }, { ariaPressed: String(item.mirror) }))) : null,
-      picture ? fold("colors", slider("bright", "bright", 0, 2, 0.05, percent), slider("contrast", "contrast", 0, 2, 0.05, percent), slider("saturation", "color", 0, 2, 0.05, percent)) : null,
+    box.replaceChildren(...[el("h2", {}, t({ clips: "clip", overlays: "overlay", music: "music" }[track])), el("p", { className: "soft", style: "overflow-wrap:anywhere" }, m.name), picture && m.kind === "video" ? slider("speed", "speed", (v) => `${v}×`) : null, m.audio ? slider("volume", "volume", percent) : null, track === "clips" ? choice("fit", "fit", ["contain", "blur", "cover"]) : null, track === "overlays" ? slider("size", "size", percent) : null,
+      slider("fadeIn", "fadeIn", seconds), slider("fadeOut", "fadeOut", seconds),
+      picture ? fold("frame", track === "clips" ? [slider("closer", "zoom", (v) => `${v}×`), slider("across", "x", percent), slider("down", "y", percent)] : null, el("div", { className: "row" }, press("turn", () => { item.turn = (item.turn + 90) % 360; }), press("mirror", () => { item.mirror = !item.mirror; }, { ariaPressed: String(item.mirror) }))) : null,
+      picture ? fold("colors", slider("bright", "bright", percent), slider("contrast", "contrast", percent), slider("saturation", "color", percent)) : null,
       track === "clips" && project.clips.length > 1 ? press("lift", () => lift(project, item.id)) : null, track === "overlays" ? [press("lower", () => lower(project, item.id)), el("p", { className: "soft" }, t("dragPicture"))] : null,
       picture && m.audio ? el("p", { className: "soft" }, t("pitch")) : null].flat().filter(Boolean));
   }
@@ -301,6 +309,14 @@ function carry(e, item, box) {
 function save(blob, name) { const a = el("a", { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000); }
 function dialog(...content) { $("dialog").replaceChildren(...content); if (!$("dialog").open) $("dialog").showModal(); }
 const closeButton = (label = "close") => el("button", { type: "button", onclick: () => $("dialog").close() }, t(label));
+async function cutPauses(targets, options) {
+  await Promise.all(targets.map((c) => media.get(c.media).listening));
+  const sum = { pauses: 0, seconds: 0 };
+  change(() => { for (const c of targets) { const { levels } = media.get(c.media); if (!levels || !project.clips.includes(c)) continue; const r = cutSilence(project, c.id, levels, LEVEL_RATE, options); sum.pauses += r.pauses; sum.seconds += r.seconds; } });
+  if (!sum.pauses) { past.pop(); drawButtons(); }
+  say(sum.pauses ? `${sum.pauses} ${t("silenceDone")} ${sum.seconds.toFixed(1)} ${t("seconds")}` : t("silenceNone"));
+  return sum;
+}
 const quietOptions = { quiet: 30, shortest: 0.5, margin: 0.12 };
 function silenceDialog() {
   stop();
@@ -311,12 +327,9 @@ function silenceDialog() {
     const targets = project.clips.filter((c) => (find(selected)?.track === "clips" ? c.id === selected : true) && media.get(c.media).audio);
     if (!targets.length) { state.textContent = t("noSound"); return; }
     button.disabled = true; state.textContent = t("listening");
-    await Promise.all(targets.map((c) => media.get(c.media).listening));
-    $("dialog").close();
-    const sum = { pauses: 0, seconds: 0 };
-    change(() => { for (const c of targets) { const r = cutSilence(project, c.id, media.get(c.media).levels, LEVEL_RATE, quietOptions); sum.pauses += r.pauses; sum.seconds += r.seconds; } });
-    if (!sum.pauses) { past.pop(); drawButtons(); }
-    say(sum.pauses ? `${sum.pauses} ${t("silenceDone")} ${sum.seconds.toFixed(1)} ${t("seconds")}` : t("silenceNone"));
+    const cut = cutPauses(targets, quietOptions);
+    cut.finally(() => $("dialog").close());
+    await cut;
   } }, el("h2", {}, t("silence")), el("p", { className: "soft" }, t("silenceText")), slider("quiet", "quiet", 15, 45, 1, (v) => t(v > 30 ? "quietLow" : "quietHigh")), slider("shortest", "shortest", 0.2, 2, 0.1, seconds), slider("margin", "margin", 0, 0.5, 0.02, seconds), state, el("div", { className: "row" }, closeButton("cancel"), button)));
 }
 function exportDialog() {
@@ -324,7 +337,7 @@ function exportDialog() {
   const height = el("select", { ariaLabel: t("quality") }, [[720, "720p"], [1080, "1080p"], [1440, "1440p"], [2160, "4K"]].map(([v, l]) => el("option", { value: v, selected: v === 1080 }, l))), rate = el("select", { ariaLabel: t("rate") }, [24, 25, 30, 60].map((v) => el("option", { value: v, selected: v === 30 }, String(v))));
   dialog(el("form", { onsubmit: (e) => { e.preventDefault(); runExport(Number(height.value), Number(rate.value)); } }, el("h2", {}, t("exportTitle")), el("label", {}, el("span", {}, t("quality")), height), el("label", {}, el("span", {}, t("rate")), rate), el("div", { className: "row" }, closeButton("cancel"), el("button", { className: "main" }, t("start"))), el("button", { type: "button", className: "plain", onclick: async (e) => {
     e.target.disabled = true;
-    try { save(await takePicture(project, media, now, Number(height.value)), `${videoName()}-${stamp(now).replace(":", "m")}s.png`); } catch (error) { report(error); say(t("failed")); }
+    try { save(await (await takePictures(project, media, [now], Number(height.value)))[0].convertToBlob({ type: "image/png" }), `${videoName()}-${stamp(now).replace(":", "m")}s.png`); } catch (error) { report(error); say(t("failed")); }
     e.target.disabled = false;
   } }, `${t("still")} (${stamp(now)})`)));
 }
@@ -332,7 +345,7 @@ const videoName = () => (media.get(project.clips[0]?.media)?.name || "video").re
 async function runExport(height, rate) {
   const name = videoName(), what = JSON.stringify(project), [w, h] = sizeFor(project.ratio, height);
   let writable;
-  if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}-cut.mp4` })).createWritable(); } catch { return; } }
+  if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}-cut.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
   const control = new AbortController(), bar = el("progress", { max: 1, value: 0 }), left = el("p", { className: "soft" }, t("working")), started = performance.now(), abort = () => control.abort();
   $("dialog").addEventListener("close", abort);
   dialog(el("div", { className: "body" }, el("h2", {}, t("exportTitle")), bar, left, el("div", { className: "row" }, closeButton("cancel"))));
@@ -341,9 +354,11 @@ async function runExport(height, rate) {
     const result = await exportVideo(structuredClone(project), media, { height, rate, writable, signal: control.signal, progress });
     exported = what; if (!writable) save(result.blob, `${name}-cut.${result.ending}`);
     dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), el("p", { className: "soft" }, `${result.width}×${result.height}, ${rate} fps, ${((performance.now() - started) / 1000).toFixed(1)} ${t("seconds")}`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}-cut.${result.ending}`) }, t("again")), closeButton())));
+    return { name: `${name}-cut.${result.ending}`, width: result.width, height: result.height, sound: result.audio };
   } catch (error) {
-    if (control.signal.aborted) return;
+    if (control.signal.aborted) return { failed: "The person cancelled the export." };
     report(error); dialog(el("div", { className: "body" }, el("h2", {}, t("failed")), el("p", {}, error.message === "encoder" ? t("noEncoder") : error.message), el("div", { className: "row" }, closeButton())));
+    return { failed: error.message === "encoder" ? "This browser cannot write video in this size. Try a smaller one." : error.message };
   } finally { $("dialog").removeEventListener("close", abort); }
 }
 
@@ -351,7 +366,7 @@ async function runExport(height, rate) {
 
 function labels() {
   document.documentElement.lang = code();
-  for (const id of ["add", "export", "split", "duplicate", "remove", "silence", "text", "subtitles", "undo", "redo", "fresh"]) $(id).textContent = t(id);
+  for (const id of ["add", "export", "split", "duplicate", "remove", "silence", "text", "subtitles", "undo", "redo", "fresh", "ai"]) $(id).textContent = t(id);
   $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play");
   $("empty").children[0].textContent = t("drop"); $("empty").children[1].textContent = "VideoEncoder" in window ? t("dropText") : t("noWebCodecs"); $("empty").children[2].textContent = t("add");
   $("ratios").replaceChildren(...Object.keys(RATIOS).map((r) => el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, r)));
@@ -361,7 +376,7 @@ function labels() {
 const choose = (accept) => { $("file").accept = accept; $("file").click(); }, every = $("file").accept;
 $("add").onclick = $("empty").children[2].onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
 $("file").onchange = async () => { const files = [...$("file").files]; $("file").value = ""; await addFiles(files); };
-$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("record").onclick = record; $("fresh").onclick = newDialog; $("export").onclick = exportDialog;
+$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("export").onclick = exportDialog;
 $("undo").onclick = () => travel(past, future); $("redo").onclick = () => travel(future, past); $("language").onclick = () => { switchLanguage(); refresh(); drawFiles(); };
 $("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("scroll").scrollLeft = 16 + now * scale - $("scroll").clientWidth / 2; };
 $("scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); $("zoom").value = zoom = Math.min(100, Math.max(0, zoom - e.deltaY / 6)); $("zoom").oninput({ target: $("zoom") }); }, { passive: false });
@@ -378,3 +393,11 @@ setInterval(keep, KEEP_EVERY);
 new ResizeObserver(() => drawTimeline()).observe($("scroll"));
 refresh();
 const ready = restore();
+offerTools({
+  project: () => project, media, find, play, stop, goTo, now: () => now, exportFile: runExport,
+  // A step that `worked` says no to, or that fails, leaves no trace in the history.
+  change(action, worked = () => true) { change(() => { try { action(project); } catch (error) { project = JSON.parse(past.pop()); throw error; } if (!worked()) past.pop(); }); drawButtons(); },
+  select(id) { selected = id; refresh(); },
+  travel: (back) => travel(...(back ? [past, future] : [future, past])),
+  cutPauses: (options) => cutPauses(project.clips.filter((c) => media.get(c.media).audio), options),
+});

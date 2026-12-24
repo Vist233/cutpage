@@ -26,7 +26,7 @@ before(async () => {
   browser = kind === "firefox" ? await engines.firefox.launch({ firefoxUserPrefs: { "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true } }) : await engines.chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], ...(open ? {} : { channel: "chrome" }) });
 });
 after(() => browser?.close());
-const file = (name) => at(name.replace("$", open ? "webm" : "mp4"));
+export const file = (name) => at(name.replace("$", open ? "webm" : "mp4"));
 
 export async function visit(context) {
   const page = await context.newPage(), errors = [];

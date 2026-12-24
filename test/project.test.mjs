@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as p from "../src/project.js";
-const { emptyProject, strength, fadesOf, split, splitFree, lift, lower, picturesAt, total } = p;
+const { emptyProject, strength, fadesOf, split, splitFree, lift, lower, picturesAt, total, cutRanges } = p;
 
 const clip = (id, start, end, speed = 1) => ({ id, media: "m", start, end, speed, volume: 1, fit: "contain" });
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} is not ${b}`);
@@ -63,4 +63,10 @@ test("a picture on top keeps its time and comes back", () => {
   assert.deepEqual(picturesAt(p, 5).map((x) => [x.item.id, x.time]), [["c", 1], ["b", 1]]);
   splitFree(p, "overlays", "b", 5); assert.deepEqual(p.overlays.map((o) => [o.at, o.start, o.end]), [[4, 0, 1], [5, 1, 3]]);
   lower(p, "b"); assert.deepEqual([p.clips.length, p.overlays.length], [3, 1]); assert.ok(!("at" in p.clips[2]));
+});
+test("stretches are cut out of the row, also overlapping ones and across clips", () => {
+  const p = emptyProject(); p.clips.push(clip("a", 0, 4), clip("b", 10, 18, 2));
+  const gone = cutRanges(p, [[1, 2], [3, 5], [4.5, 6]]); near(gone, 4);
+  assert.deepEqual(p.clips.map((c) => [c.media, c.start, c.end, c.speed]), [["m", 0, 1, 1], ["m", 2, 3, 1], ["m", 14, 18, 2]]); near(total(p), 4);
+  near(cutRanges(p, [[100, 200]]), 0);
 });

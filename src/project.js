@@ -4,6 +4,8 @@
 export const SHORTEST = 0.05;
 export const RATIOS = { "16:9": [16, 9], "9:16": [9, 16], "1:1": [1, 1], "4:5": [4, 5] };
 export const LOOK = { fadeIn: 0, fadeOut: 0, zoom: 1, x: 0.5, y: 0.5, turn: 0, mirror: false, bright: 1, contrast: 1, color: 1 };
+// Smallest value, largest value and step of what can be changed.
+export const LIMITS = { speed: [0.25, 4, 0.05], volume: [0, 2, 0.05], fadeIn: [0, 5, 0.1], fadeOut: [0, 5, 0.1], zoom: [1, 4, 0.05], x: [0, 1, 0.01], y: [0, 1, 0.01], size: [0.1, 1, 0.01], textSize: [0.03, 0.25, 0.005], bright: [0, 2, 0.05], contrast: [0, 2, 0.05], color: [0, 2, 0.05] };
 let last = 0;
 export const newId = () => `i${Date.now().toString(36)}${(last++).toString(36)}`;
 export const emptyProject = () => ({ ratio: "16:9", clips: [], overlays: [], texts: [], music: [] });
@@ -57,6 +59,17 @@ export function splitFree(project, track, id, time) {
   project[track].push(Object.assign(right, { at: time }));
   return right.id;
 }
+// Removes stretches [from, to] of the timeline from the clips and closes the gaps. Returns the seconds that are gone.
+export function cutRanges(project, ranges) {
+  const before = project.clips.reduce((sum, c) => sum + lengthOf(c), 0), joined = [];
+  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) { const last = joined.at(-1); if (last && from <= last[1]) last[1] = Math.max(last[1], to); else joined.push([from, to]); }
+  for (const [from, to] of joined.reverse()) { // from the end, so that the earlier times stay right
+    split(project, to); split(project, from);
+    const gone = new Set(layout(project.clips).filter((p) => p.at >= from - SHORTEST && p.at + p.length <= to + SHORTEST).map((p) => p.clip));
+    project.clips = project.clips.filter((c) => !gone.has(c));
+  }
+  return before - project.clips.reduce((sum, c) => sum + lengthOf(c), 0);
+}
 export function duplicate(project, track, id) {
   const list = project[track], index = list.findIndex((x) => x.id === id), copy = { ...list[index], id: newId() };
   if (track !== "clips") copy.at += track === "texts" ? copy.length : lengthOf(copy);
@@ -107,7 +120,7 @@ export function cutSilence(project, id, levels, rate, options) {
   parts[0].id = clip.id; parts[0].fadeIn = clip.fadeIn; parts.at(-1).fadeOut = clip.fadeOut;
   project.clips.splice(index, 1, ...parts);
   const seconds = before - parts.reduce((s, c) => s + lengthOf(c), 0);
-  const pauses = parts.length - 1 + (parts[0].start - clip.start > 0.01) + (clip.end - parts.at(-1).end > 0.01);
+  const pauses = parts.length - 1 + (parts[0].start - clip.start > SHORTEST) + (clip.end - parts.at(-1).end > SHORTEST);
   return { pauses, seconds };
 }
 

@@ -3,7 +3,7 @@
 # cutpage
 
 **一个 HTML 文件的视频剪辑器。**<br>
-不安装，不注册，不上传，没有水印。670 KB。
+不安装，不注册，不上传，没有水印。690 KB。
 
 [English](README.md) | 简体中文
 
@@ -38,6 +38,20 @@
 | S | 在播放头处分割 | Ctrl/⌘ Z | 撤销（加 Shift 重做） |
 | D | 复制选中的部分 | Ctrl/⌘ 滚轮 | 缩放时间线 |
 | Delete | 删除选中的部分 | | |
+
+## 让 AI 来剪
+
+能操作浏览器的 AI，可以像人一样在 cutpage 里剪视频。点“让 AI 来剪”，复制那段话，发给你的 AI。它需要能在网页里执行脚本，例如连接了 Playwright 或 Chrome DevTools 的智能体。
+
+<div align="center"><img src="docs/ai-zh.png" width="900" alt="AI 的指针停在时间线的文字上，上方有叫停按钮"><br><sub>图中的步骤由脚本演示（<code>docs/pointer.mjs</code>）。</sub></div>
+
+- 它能**看到**画面（`look`）、找出停顿（`listen`），能剪切、排序、加字、配乐和导出，一共 19 个工具。
+- **你全程看得见**：指针会移到它要改的地方。点“叫停”立刻停下，每一步都能撤销。
+- 你和 AI 改的是同一个剪辑，随时可以自己接手。
+
+开发者：`cutpage.help()` 会向 AI 说明一切，`cutpage.tools` 列出工具和 JSON schema，`await cutpage.run("cut_out", { ranges: [[2, 4]] })` 执行一步。浏览器支持 [WebMCP](https://github.com/webmachinelearning/webmcp) 时也会提供同样的工具，不过这个标准还在变。`node test/ai.mjs` 会让一个免费模型剪一段测试视频，并测量成片。
+
+cutpage 自己不发送任何内容，但 AI 看到的画面会发给它的服务商。
 
 ## 说明
 

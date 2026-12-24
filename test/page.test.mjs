@@ -37,7 +37,7 @@ test("speed, order, music, picture, portrait, text", async () => {
   await page.getByLabel("Speed").evaluate((e) => { e.value = 2; e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); });
   await page.getByLabel("Volume").evaluate((e) => { e.value = 0; e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); });
   assert.equal(await length(page), 10);
-  const boxes = await page.locator("#clips .item").evaluateAll((all) => all.map((i) => { const b = i.getBoundingClientRect(); return [b.left, b.right, b.top + 30]; }));
+  const boxes = await page.evaluate(() => [...document.querySelectorAll("#clips .item")].map((i) => { const b = i.getBoundingClientRect(); return [b.left, b.right, b.top + 30]; })); // in one step: a redraw would replace the items
   await page.mouse.move((boxes[1][0] + boxes[1][1]) / 2, boxes[1][2]); await page.mouse.down(); await page.mouse.move(boxes[0][0] + 12, boxes[0][2], { steps: 6 }); await page.mouse.up();
   await page.locator("#clips .item").first().click(); await page.getByLabel("Fit").selectOption("cover");
   await seek(page, 7); await page.click("#text"); assert.doesNotMatch(await page.locator("#side").innerText(), /null|undefined/); await page.getByLabel("Text").fill("██████"); await page.getByLabel("Style").selectOption("plain"); await page.locator("#side input[type=color]").evaluate((e) => { e.value = "#0000ff"; e.dispatchEvent(new Event("input")); });

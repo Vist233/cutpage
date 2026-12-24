@@ -3,7 +3,7 @@
 # cutpage
 
 **A video editor in one HTML file.**<br>
-No install. No account. No upload. No watermark. 670 KB.
+No install. No account. No upload. No watermark. 690 KB.
 
 English | [简体中文](README.zh-CN.md)
 
@@ -38,6 +38,22 @@ It also works without the internet. Your files never leave your computer.
 | S | split at the playhead | Ctrl/⌘ Z | undo (with Shift: redo) |
 | D | copy the selected piece | Ctrl/⌘ wheel | zoom the timeline |
 | Delete | delete the selected piece | | |
+
+## Let an AI edit
+
+An AI that can use your browser can edit in cutpage like a person. Click *Edit with AI*, copy the text, and give it to your AI. It needs to be able to run a script in the page, as agents
+with a Playwright or Chrome DevTools connection can.
+
+<div align="center"><img src="docs/ai-en.png" width="900" alt="The pointer of the AI on a text in the timeline, and the button to stop it"><br><sub>The steps in this picture come from a script (<code>docs/pointer.mjs</code>).</sub></div>
+
+- It **sees** the video (`look`), finds the pauses (`listen`), cuts, orders, writes texts, adds music and exports, with 19 tools.
+- **You watch.** A pointer goes to each thing it changes. *Stop* halts it at once, and every step can be undone.
+- You both work on the same edit. Take over whenever you like.
+
+For developers: `cutpage.help()` explains everything to the AI, `cutpage.tools` lists the tools with JSON schemas, `await cutpage.run("cut_out", { ranges: [[2, 4]] })` does a step. The same tools are offered through
+[WebMCP](https://github.com/webmachinelearning/webmcp) where the browser has it; that standard is still changing. `node test/ai.mjs` lets a free model edit a test video and measures the result.
+
+cutpage itself sends nothing. What your AI looks at goes to its maker.
 
 ## Good to know
 
