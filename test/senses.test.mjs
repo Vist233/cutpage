@@ -25,11 +25,17 @@ test("words begin and end where the sound does", () => {
   const w = (from, to, text) => ({ from, to, text }), heard = [[0.09, 0.41], [0.71, 1.62], [2.88, 3.2], [3.5, 5.55]];
   const out = settle([w(0.32, 0.62, "First,"), w(0.64, 0.8, "open"), w(0.8, 2, "it."), w(3.12, 3.4, "First,"), w(3.5, 5.8, "open")], heard), at = out.map((x) => [x.from, x.to].map((v) => Math.round(v * 100) / 100));
   assert.deepEqual(at, [[0.06, 0.46], [0.68, 0.8], [0.8, 1.67], [2.85, 3.25], [3.47, 5.6]]);
+  const last = settle([w(3.4, 3.68, "photos"), w(3.68, 6.14, "safe."), w(6.2, 7, "First,")], [[0.1, 3.8], [6.65, 7.2]]).map((x) => [x.from, x.to].map((v) => Math.round(v * 100) / 100)); assert.deepEqual(last, [[3.4, 3.68], [3.68, 3.85], [6.62, 7.25]], "a word does not go on through a long pause");
   const music = [w(4, 4.5, "a"), w(4.5, 5, "b")]; assert.deepEqual(settle(music, [[0, 20]]), music, "music under the speech says nothing about words"); assert.deepEqual(settle(music, []), music);
 });
 test("no word of a subtitle stands alone, and none goes on after the end", () => {
   const words = "First, open the settings and choose your language.".split(" ").map((text, i) => ({ from: i * 0.3, to: i * 0.3 + 0.3, text })), lines = subtitleLines(words, 42, 2.5);
   assert.deepEqual(lines.map((l) => l.text), ["First, open the settings", "and choose your language."]); assert.equal(lines[1].at + lines[1].length, 2.5);
+});
+test("a sentence that ended with a pause still ends there when the pause is cut out", () => {
+  const words = settle([{ from: 0, to: 0.5, text: "Unplug" }, { from: 0.5, to: 1, text: "it" }, { from: 4, to: 4.5, text: "Second" }, { from: 4.5, to: 5, text: "check" }], [[0, 1], [4, 5]]), clip = { volume: 1, speed: 1, media: "m" };
+  const cut = wordsOnTimeline([{ clip: { ...clip, start: 0, end: 1.1 }, at: 0 }, { clip: { ...clip, start: 3.9, end: 5 }, at: 1.1 }], () => words);
+  assert.deepEqual(sentences(cut).map((s) => s.text), ["Unplug it", "Second check"]); assert.deepEqual(subtitleLines(cut).map((l) => l.text), ["Unplug it", "Second check"]);
 });
 test("words become sentences and lines for subtitles", () => {
   const words = [...say("Hello there my friend."), ...say("Next one", 5)]; assert.deepEqual(sentences(words).map((s) => s.text), ["Hello there my friend.", "Next one"]);

@@ -34,36 +34,39 @@ export function speechParts(levels, rate, longest = 28) {
   return parts;
 }
 const joined = (words) => words.reduce((text, { text: w }) => text + (text && !(CJK.test(text.at(-1)) || CJK.test(w[0])) && !/^[.,!?;:，。！？；：、]/.test(w) ? " " : "") + w, "");
-// words = [{ from, to, text }]. Sentences end with a mark or a pause.
-export function sentences(words, pause = 0.7) {
+// words = [{ from, to, text, last }]. Sentences end with a mark or a pause.
+const PAUSE = 0.7, ends = (w, next) => w.last || /[.!?。！？]$/.test(w.text) || next.from - w.to > PAUSE;
+export function sentences(words) {
   const out = []; let now = [];
-  words.forEach((w, i) => { now.push(w); const next = words[i + 1]; if (!next || /[.!?。！？]$/.test(w.text) || next.from - w.to > pause) { out.push({ from: round(now[0].from), to: round(w.to), text: joined(now) }); now = []; } });
+  words.forEach((w, i) => { now.push(w); const next = words[i + 1]; if (!next || ends(w, next)) { out.push({ from: round(now[0].from), to: round(w.to), text: joined(now) }); now = []; } });
   return out;
 }
-// The recogniser is up to a quarter of a second wrong about where words begin and end. Where there is a pause, the sound itself says it exactly: heard = [[from, to]].
+// The recogniser is up to a quarter of a second wrong about where words begin and end, and it often lets the last word run on through a pause. Where there is a pause, the sound itself says it exactly: heard = [[from, to]].
 export function settle(words, heard, most = 0.5) {
   const partOf = ({ from, to }) => { let best = -1, most = 0; heard.forEach(([a, b], i) => { const both = Math.min(b, to) - Math.max(a, from); if (both > most) { most = both; best = i; } }); return best; };
   const parts = words.map(partOf), out = words.map((w) => ({ ...w }));
   out.forEach((w, i) => {
     if (parts[i] < 0) return;
     const [a, b] = heard[parts[i]];
-    if (parts[i - 1] !== parts[i] && Math.abs(a - w.from) < most) w.from = Math.max(0, a - 0.03);
-    if (parts[i + 1] !== parts[i] && Math.abs(b - w.to) < most) w.to = b + 0.05;
+    if (parts[i - 1] !== parts[i] && a - w.from > -most) w.from = Math.max(0, a - 0.03);
+    if (parts[i + 1] !== parts[i] && b - w.to < most) w.to = b + 0.05;
   });
   out.forEach((w, i) => { if (i) w.from = Math.max(w.from, out[i - 1].from); w.to = Math.max(w.to, w.from + 0.02); if (out[i + 1] && out[i + 1].from > w.from + 0.02) w.to = Math.min(w.to, out[i + 1].from); });
+  // The pause may be cut out later; the sentence still ends here.
+  out.forEach((w, i) => { if (out[i + 1]?.from - w.to > PAUSE) w.last = true; });
   return out;
 }
 // Short lines that can be read in time, for subtitles. Lines of one sentence are about equally long, so that no word stands alone. None goes on after `end`.
 export function subtitleLines(words, letters = 42, end = Infinity) {
   const weight = (list) => [...joined(list)].reduce((s, c) => s + (CJK.test(c) ? 2.1 : 1), 0), groups = [], lines = [];
   const fill = (group, limit) => { const out = []; for (const w of group) { const now = out.at(-1); if (now && weight([...now, w]) <= limit && w.to - now[0].from <= 5) now.push(w); else out.push([w]); } return out; };
-  words.forEach((w, i) => { const last = words[i - 1]; if (!last || w.from - last.to > 0.7 || /[.!?。！？]$/.test(last.text)) groups.push([]); groups.at(-1).push(w); });
+  words.forEach((w, i) => { const last = words[i - 1]; if (!last || ends(last, w)) groups.push([]); groups.at(-1).push(w); });
   for (const group of groups) { const least = fill(group, letters); let best = least; for (let limit = Math.ceil(weight(group) / least.length); limit < letters; limit++) { const even = fill(group, limit); if (even.length <= least.length) { best = even; break; } } lines.push(...best); }
   return lines.map((line, i) => { const at = line[0].from, next = lines[i + 1]?.[0].from ?? Infinity, stop = Math.max(line.at(-1).to, at + 0.8) + 0.25; return { at: round(at), length: round(Math.min(stop, Math.max(next, at + 0.3), end) - at), text: joined(line) }; }).filter((x) => x.length > 0);
 }
 // The words of a file as they are heard on the timeline. places = layout(clips).
 export function wordsOnTimeline(places, wordsOf) {
-  return places.flatMap(({ clip, at }) => (clip.volume ? wordsOf(clip.media) || [] : []).filter((w) => (w.from + w.to) / 2 >= clip.start && (w.from + w.to) / 2 < clip.end).map((w) => ({ from: at + Math.max(0, w.from - clip.start) / clip.speed, to: at + (Math.min(w.to, clip.end) - clip.start) / clip.speed, text: w.text })));
+  return places.flatMap(({ clip, at }) => (clip.volume ? wordsOf(clip.media) || [] : []).filter((w) => (w.from + w.to) / 2 >= clip.start && (w.from + w.to) / 2 < clip.end).map((w) => ({ from: at + Math.max(0, w.from - clip.start) / clip.speed, to: at + (Math.min(w.to, clip.end) - clip.start) / clip.speed, text: w.text, ...(w.last ? { last: true } : {}) })));
 }
 // How loud music should be while somebody speaks: points [second of the file, part of the loudness].
 export function dips(item, speech, { to, fade }) {
