@@ -3,11 +3,11 @@
 # cutpage
 
 **You make the big decisions, your AI does the fine work. A video editor in one HTML file.**<br>
-No install. No account. No upload. No watermark. 740 KB.
+No install. No account. No upload. No watermark. 760 KB.
 
 English | [简体中文](README.zh-CN.md)
 
-<img src="docs/editor-en.png" width="900" alt="cutpage: files on the left, the picture in the middle, a timeline with clips, text and music below">
+<a href="https://cutpage.zhangyvjing.com/about/"><img src="docs/editor-en.png" width="900" alt="cutpage after an AI cut a 15-minute tour of the space station to 30 seconds: its steps are listed on the right, its clips on the timeline are orange"></a>
 </div>
 
 ## Start
@@ -20,7 +20,42 @@ English | [简体中文](README.zh-CN.md)
 
 It also works without the internet (only the speech recogniser has to be downloaded once). Your files never leave your computer.
 
-## What it does
+## Edit together with your AI
+
+1. Click *Open a folder, edit with your AI* (Chrome or Edge) and choose the folder with your videos.
+2. Start your AI in that folder. Any agent that can read and write files will do: no plug-in and no server.
+3. Click *Edit with AI*, copy the text, and give it to your AI.
+
+**You** put clips in order, cut roughly, and say what you want: for the whole video, for one clip, or for one moment (*Note here*). *Leave as it is*, *No sound* and *Only between* are fixed: cutpage refuses any step of the AI that breaks them.
+
+**The AI** does the fine work, and you see each change at once. It can
+- see the video and the raw files, read what is said with the time of each word, find pauses, scenes and the beat of music;
+- cut out slips and repeats, write subtitles from speech, lower the music while you speak, move in on a detail, hide a face or an address, melt one clip into the next;
+- check its own work: black pictures, cuts in the middle of a sound, texts nobody can read in time, sound that is too loud.
+
+**Then you judge.** *What the AI did* lists every step with its picture. Click one to go there, take it back, or say *Looks good*. On the timeline, orange is the AI's work and black is what you fixed.
+
+How it works: the edit is `cutpage.json` in your folder. The AI writes its steps into `cutpage-ai/do.json` and reads the answer from `cutpage-ai/done.json`; `cutpage-ai/HOW.md` explains all 27 tools to it. Keep the tab open, it may be in the background.
+
+An AI that controls your browser can edit without a folder, too: `cutpage.help()` explains everything, `await cutpage.run("cut_out", { ranges: [[2, 4]] })` does a step, and a pointer shows where it works. The same tools are offered through
+[WebMCP](https://github.com/webmachinelearning/webmcp) where the browser has it; that standard is still changing.
+
+cutpage itself uploads nothing, and speech is recognised on your computer. What your AI looks at goes to its maker. The online page counts visits with Cloudflare Web Analytics, which sees nothing of your files; the downloaded file has no counter.
+
+## Two films, cut this way
+
+Both edits were filmed from the first click to the export. **[Watch the one-minute film](https://cutpage.zhangyvjing.com/about/)** (the AI's part is sped up).
+
+| | The space station | The Moon, 1971 |
+|---|---|---|
+| Raw video | 14:57, a walk through the station | 0:47, Apollo 15 drops a hammer and a feather |
+| The person decided | upright; end on this window with the Earth; "only the most beautiful moments, cut to the waltz" | this drop stays as it is; move in on his hands here; "cut the pauses, lose no word, Chinese subtitles, soft waltz" |
+| The AI did | picked 14 shots, framed them for a phone, put every cut within 0.06 s of a beat | cut the pauses, moved in, translated and timed 16 subtitles, lowered the music under his voice |
+| Result | 0:30, after 24 minutes | 0:37, after 14 minutes |
+
+The AI was Claude Opus 5.6 in Claude Code. Other AIs may do better or worse. The hands on the mouse were a script's, so that the camera could run.
+
+## What it does, with or without an AI
 
 - **Cut, trim, reorder, join** clips on a timeline, with pictures and sound waves. Undo everything.
 - **Cut silences.** One click finds the pauses in a talk or screen recording and removes them. You choose how quiet and how long.
@@ -40,30 +75,6 @@ It also works without the internet (only the speech recogniser has to be downloa
 | S | split at the playhead | Ctrl/⌘ Z | undo (with Shift: redo) |
 | D | copy the selected piece | Ctrl/⌘ wheel | zoom the timeline |
 | Delete | delete the selected piece | | |
-
-## Edit together with your AI
-
-1. Click *Open a folder* (Chrome or Edge) and choose the folder with your videos.
-2. Start your AI in that folder. Any agent that can read and write files will do: no plug-in and no server.
-3. Click *Edit with AI*, copy the text, and give it to your AI.
-
-<div align="center"><img src="docs/folder-en.png" width="900" alt="An open folder: files on the left, the video in the middle, and on the right the list of what the AI did"><br><sub>The steps in this picture come from a script (<code>docs/folder.mjs</code>).</sub></div>
-
-**You** put clips in order, cut roughly, and say what you want: for the whole video, for one clip, or for one moment (*Note here*). *Leave as it is*, *No sound* and *Only between* are fixed: cutpage refuses any step of the AI that breaks them.
-
-**The AI** does the fine work, and you see each change at once. It can
-- see the video and the raw files, read what is said with the time of each word, find pauses, scenes and the beat of music;
-- cut out slips and repeats, write subtitles from speech, lower the music while you speak, move in on a detail, hide a face or an address, melt one clip into the next;
-- check its own work: black pictures, cuts in the middle of a sound, texts nobody can read in time, sound that is too loud.
-
-**Then you judge.** *What the AI did* lists every step. Click one to go there, take it back, or say *Looks good*.
-
-How it works: the edit is `cutpage.json` in your folder. The AI writes its steps into `cutpage-ai/do.json` and reads the answer from `cutpage-ai/done.json`; `cutpage-ai/HOW.md` explains all 27 tools to it. Keep the tab open, it may be in the background.
-
-An AI that controls your browser can edit without a folder, too: `cutpage.help()` explains everything, `await cutpage.run("cut_out", { ranges: [[2, 4]] })` does a step, and a pointer shows where it works. The same tools are offered through
-[WebMCP](https://github.com/webmachinelearning/webmcp) where the browser has it; that standard is still changing.
-
-cutpage itself uploads nothing, and speech is recognised on your computer. What your AI looks at goes to its maker. The online page counts visits with Cloudflare Web Analytics, which sees nothing of your files; the downloaded file has no counter.
 
 ## Good to know
 
@@ -86,4 +97,4 @@ npm run test:folder     # Linux: a real folder in a real Chrome, needs xvfb, ope
 
 Plain JavaScript in `src/`. Reading and writing video files is the work of the excellent [Mediabunny](https://mediabunny.dev) (MPL-2.0), on top of WebCodecs.
 
-MIT licence; the file contains Mediabunny under the [MPL-2.0](https://github.com/Vanilagy/mediabunny/blob/main/LICENSE). Picture above: *Big Buck Bunny*, © Blender Foundation, CC BY 3.0.
+MIT licence; the file contains Mediabunny under the [MPL-2.0](https://github.com/Vanilagy/mediabunny/blob/main/LICENSE). Footage in the pictures and films: NASA (Moon), NASA/ESA (space station); music: *The Blue Danube*, U.S. Marine Band; public domain. They have nothing to do with cutpage.

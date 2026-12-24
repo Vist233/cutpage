@@ -65,8 +65,14 @@ export function subtitleLines(words, letters = 42, end = Infinity) {
   return lines.map((line, i) => { const at = line[0].from, next = lines[i + 1]?.[0].from ?? Infinity, stop = Math.max(line.at(-1).to, at + 0.8) + 0.25; return { at: round(at), length: round(Math.min(stop, Math.max(next, at + 0.3), end) - at), text: joined(line) }; }).filter((x) => x.length > 0);
 }
 // The words of a file as they are heard on the timeline. places = layout(clips).
+// A word belongs to the clip that has its middle. The recogniser may stretch a word over a pause; when its middle was cut out with the pause, it belongs to the clip in which it begins and is heard for a moment.
+const MOMENT = 0.15;
 export function wordsOnTimeline(places, wordsOf) {
-  return places.flatMap(({ clip, at }) => (clip.volume ? wordsOf(clip.media) || [] : []).filter((w) => (w.from + w.to) / 2 >= clip.start && (w.from + w.to) / 2 < clip.end).map((w) => ({ from: at + Math.max(0, w.from - clip.start) / clip.speed, to: at + (Math.min(w.to, clip.end) - clip.start) / clip.speed, text: w.text, ...(w.last ? { last: true } : {}) })));
+  const heard = places.filter(({ clip }) => clip.volume), holds = (clip, time) => time >= clip.start && time < clip.end;
+  return heard.flatMap(({ clip, at }) => (wordsOf(clip.media) || []).filter((w) => {
+    const middle = (w.from + w.to) / 2;
+    return holds(clip, middle) || (holds(clip, w.from) && clip.end - w.from >= MOMENT && !heard.some((p) => p.clip.media === clip.media && holds(p.clip, middle)));
+  }).map((w) => ({ from: at + Math.max(0, w.from - clip.start) / clip.speed, to: at + (Math.min(w.to, clip.end) - clip.start) / clip.speed, text: w.text, ...(w.last ? { last: true } : {}) })));
 }
 // How loud music should be while somebody speaks: points [second of the file, part of the loudness].
 export function dips(item, speech, { to, fade }) {

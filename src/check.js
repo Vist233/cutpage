@@ -4,7 +4,7 @@ import { LEVEL_RATE } from "./media.js";
 import { takePictures, soundPieces, mix } from "./export.js";
 import { drawText } from "./picture.js";
 
-const MOST_PICTURES = 90, SMALL = 90, DARK = 6, BLOCK = 20, RATE = 24000, READABLE = 21, READABLE_CJK = 11; // letters a second
+const MOST_PICTURES = 90, SMALL = 90, DARK = 6, BLOCK = 20, RATE = 48000, READABLE = 21, READABLE_CJK = 11; // letters a second
 const round = (v) => Math.round(v * 100) / 100, decibel = (v) => Math.round(20 * Math.log10(Math.max(v, 1e-5)) * 10) / 10;
 const CJK = /[⺀-鿿가-힯]/g;
 
@@ -46,10 +46,10 @@ async function soundFacts(project, media) {
   if (!pieces.length) return { sound: "none" };
   let peak = 0, sum = 0, count = 0, silentFrom = null; const quiet = [];
   for (let from = 0; from < length; from += BLOCK) {
-    const until = Math.min(length, from + BLOCK), data = (await mix(pieces, from, until, RATE)).getChannelData(0);
+    const until = Math.min(length, from + BLOCK), sound = await mix(pieces, from, until, RATE), data = sound.getChannelData(0), other = sound.getChannelData(1);
     for (let i = 0; i < data.length; i += RATE / 10) {
       let part = 0; const end = Math.min(data.length, i + RATE / 10);
-      for (let k = i; k < end; k++) { const v = Math.abs(data[k]); if (v > peak) peak = v; part += v * v; }
+      for (let k = i; k < end; k++) { peak = Math.max(peak, Math.abs(data[k]), Math.abs(other[k])); part += (data[k] ** 2 + other[k] ** 2) / 2; }
       sum += part; count += end - i;
       const time = from + i / RATE, still = Math.sqrt(part / (end - i)) < 0.0005;
       if (still) silentFrom ??= time; else if (silentFrom !== null) { if (time - silentFrom >= 2) quiet.push([round(silentFrom), round(time)]); silentFrom = null; }

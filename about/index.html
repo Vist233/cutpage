@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cutpage: a video editor in one HTML file</title>
+<title>cutpage: you make the big decisions, your AI does the fine work</title>
 <meta name="description" content="A video editor in one HTML file. No install, no account, no upload, no watermark.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="cutpage: a video editor in one HTML file">
-<meta property="og:description" content="No install, no account, no upload, no watermark.">
+<meta property="og:title" content="You make the big decisions. Your AI does the fine work.">
+<meta property="og:description" content="A video editor in one HTML file. No install, no account, no upload, no watermark.">
 <meta property="og:image" content="https://cutpage.pages.dev/docs/editor-en.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#fbfbf9">
+<meta name="theme-color" content="#e9edeb">
 <link rel="icon" href="data:,">
 <style>
-:root { --page: #fbfbf9; --surface: #f4f5f2; --hover: #eceee9; --ink: #191c1a; --soft: #666c68; --faint: #9aa09c; --line: rgba(25, 28, 26, 0.09); --strong: rgba(25, 28, 26, 0.24);
+:root { --page: #e9edeb; --surface: #fff; --hover: #f5f7f6; --ai: #ff5a3c; --ink: #14201c; --soft: #666c68; --faint: #9aa09c; --line: rgba(25, 28, 26, 0.09); --strong: rgba(25, 28, 26, 0.24);
   --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; color-scheme: light; }
 * { box-sizing: border-box; }
 :root[lang="en"] .zh, :root[lang="zh-CN"] .en { display: none; }
@@ -27,6 +27,7 @@ header a, header button { color: var(--soft); text-decoration: none; } header a:
 header button { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 4px; }
 h1 { font-size: clamp(34px, 6vw, 54px); line-height: 1.16; letter-spacing: -0.025em; font-weight: 600; margin: 0; max-width: 17em; text-wrap: balance; }
+h1 em { font-style: normal; color: var(--ai); }
 h2 { font-size: 22px; line-height: 1.4; letter-spacing: -0.01em; font-weight: 600; margin: 0 0 36px; }
 h3 { font-size: 16px; font-weight: 600; margin: 0 0 4px; } p { margin: 0; }
 .hero { padding: 92px 0 76px; } .lead { font-size: 18px; color: var(--soft); max-width: 35em; margin-top: 22px; }
@@ -34,7 +35,7 @@ h3 { font-size: 16px; font-weight: 600; margin: 0 0 4px; } p { margin: 0; }
 .button { padding: 11px 22px; border-radius: 8px; font-size: 15px; font-weight: 500; text-decoration: none; background: var(--surface); } .button:hover { background: var(--hover); }
 .button.main { background: var(--ink); color: var(--page); } .button.main:hover { opacity: 0.86; } .actions .plain { font-size: 15px; margin-left: 10px; }
 .note { font: 13px/1.6 var(--mono); color: var(--faint); margin-top: 24px; }
-img { width: 100%; height: auto; border-radius: 8px; } :root[lang] img:not(.en):not(.zh) { display: block; } :root[lang="en"] img.en, :root[lang="zh-CN"] img.zh { display: block; }
+img, video { width: 100%; height: auto; border-radius: 12px; } video { display: none; } :root[lang="en"] video.en, :root[lang="zh-CN"] video.zh { display: block; } :root[lang] img:not(.en):not(.zh) { display: block; } :root[lang="en"] img.en, :root[lang="zh-CN"] img.zh { display: block; }
 figure { margin: 0; } figcaption { font-size: 13px; color: var(--soft); margin-top: 12px; } figure.edge img { outline: 1px solid var(--line); }
 section { padding: 84px 0; border-top: 1px solid var(--line); } .shot { padding: 0 0 92px; border: 0; }
 .list { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 56px; } .list p, .limits li, td { color: var(--soft); font-size: 15px; }
@@ -49,19 +50,19 @@ footer > div { border-top: 1px solid var(--line); padding: 30px 0 60px; display:
 <header><strong>cutpage</strong><a href="#features"><span class="en" lang="en">Features</span><span class="zh" lang="zh-CN">功能</span></a><a href="#limits"><span class="en" lang="en">Limits</span><span class="zh" lang="zh-CN">限制</span></a><a href="https://github.com/Vist233/cutpage">GitHub</a><button type="button" id="language"><span class="en" lang="en">中文</span><span class="zh" lang="zh-CN">English</span></button></header>
 <main>
   <div class="hero">
-    <h1><span class="en" lang="en">A video editor in one HTML file.</span><span class="zh" lang="zh-CN">一个 HTML 文件的视频剪辑器。</span></h1>
-    <p class="lead en" lang="en">No install, no account, no watermark. Your videos never leave your computer.</p><p class="lead zh" lang="zh-CN">不安装，不注册，没有水印。视频不会离开你的电脑。</p>
+    <h1><span class="en" lang="en">You make the big decisions. <em>Your AI does the fine work.</em></span><span class="zh" lang="zh-CN">大处你定，<br><em>细处交给 AI。</em></span></h1>
+    <p class="lead en" lang="en">A video editor in one HTML file. Say what you want and lock what must stay; the AI you already use does the rest, and you judge each step. No install, no account, no watermark.</p><p class="lead zh" lang="zh-CN">一个 HTML 文件的视频剪辑器。你说想要什么、锁住不能动的，剩下的交给你自己的 AI，每一步由你来判断。不安装，不注册，没有水印。</p>
     <div class="actions"><a class="button main" href="../index.html"><span class="en" lang="en">Open App</span><span class="zh" lang="zh-CN">直接使用</span></a><a class="button" href="../cutpage.html" download><span class="en" lang="en">Download HTML</span><span class="zh" lang="zh-CN">下载单文件</span></a><a class="plain" href="https://github.com/Vist233/cutpage"><span class="en" lang="en">GitHub repository</span><span class="zh" lang="zh-CN">GitHub 仓库</span></a></div>
-    <p class="note en" lang="en">740 KB · Chrome, Edge or Firefox on a computer · MIT licence</p><p class="note zh" lang="zh-CN">740 KB · 电脑上的 Chrome、Edge 或 Firefox · MIT 许可证</p>
+    <p class="note en" lang="en">760 KB · Chrome, Edge or Firefox on a computer · MIT licence</p><p class="note zh" lang="zh-CN">760 KB · 电脑上的 Chrome、Edge 或 Firefox · MIT 许可证</p>
   </div>
-  <section class="shot"><figure><img class="en" src="../docs/editor-en.png" width="2040" height="1275" alt="Files on the left, the picture in the middle, a timeline with clips, text and music below" loading="eager"><img class="zh" src="../docs/editor-zh.png" width="2040" height="1275" alt="左边是素材，中间是画面，下面是带片段、文字和音乐的时间线" loading="lazy"></figure></section>
+  <section class="shot"><figure><video class="en" src="../docs/demo-en.mp4" poster="../docs/demo-en.jpg" width="1920" height="1080" controls playsinline preload="none" aria-label="A person says what they want, an AI edits, the person judges, and the finished film"></video><video class="zh" src="../docs/demo-zh.mp4" poster="../docs/demo-zh.jpg" width="1920" height="1080" controls playsinline preload="none" aria-label="人说出想要什么，AI 来剪，人来判断，最后是成片"></video><figcaption><span class="en" lang="en">A real edit, filmed. The AI's part is sped up.</span><span class="zh" lang="zh-CN">真实剪辑过程的录屏，AI 干活的部分加了速。</span></figcaption></figure></section>
   <section id="features"><h2><span class="en" lang="en">What it does</span><span class="zh" lang="zh-CN">功能</span></h2>
   <div class="list">
     <div><h3><span class="en" lang="en">Cut silences</span><span class="zh" lang="zh-CN">删掉停顿</span></h3><p class="en" lang="en">One click removes the pauses in a talk. You choose how quiet and how long.</p><p class="zh" lang="zh-CN">一键删除口播里的停顿，多安静、多长才删由你决定。</p></div>
     <div><h3><span class="en" lang="en">Timeline</span><span class="zh" lang="zh-CN">时间线</span></h3><p class="en" lang="en">Cut, trim, reorder, change speed, fade, lay one picture over another. Undo everything.</p><p class="zh" lang="zh-CN">剪切、修剪、排序、变速、淡入淡出、画中画，每一步都能撤销。</p></div>
     <div><h3><span class="en" lang="en">Text and sound</span><span class="zh" lang="zh-CN">文字和声音</span></h3><p class="en" lang="en">Drag text into place, open and save <code>.srt</code> and <code>.vtt</code>, add music, record your voice.</p><p class="zh" lang="zh-CN">文字直接拖动，支持 <code>.srt</code> 和 <code>.vtt</code>，可以配乐、录旁白。</p></div>
     <div><h3><span class="en" lang="en">Export</span><span class="zh" lang="zh-CN">导出</span></h3><p class="en" lang="en">MP4 from 720p to 4K, in 16:9, 9:16, 1:1 or 4:5. Your own browser does the encoding.</p><p class="zh" lang="zh-CN">720p 到 4K 的 MP4，支持 16:9、9:16、1:1、4:5，由你自己的浏览器编码。</p></div>
-  </div><div class="gap ai"><h3><span class="en" lang="en">Edit together with your AI</span><span class="zh" lang="zh-CN">和你的 AI 一起剪</span></h3><p class="en" lang="en">Open a folder in Chrome or Edge and start your AI in it. Any agent that can read and write files can edit: it sees the video, reads what is said, cuts out slips, writes subtitles, lowers the music while you speak, and checks its own work. You see each step at once and can take it back. What you fixed, it cannot change.</p><p class="zh" lang="zh-CN">在 Chrome 或 Edge 里打开一个文件夹，在里面启动你的 AI。能读写文件的智能体都能剪：看画面，读出说了什么，剪掉口误，加字幕，说话时压低音乐，再检查自己的活。每一步你马上能看到，也能撤回。你定下的，它改不了。</p><figure><img class="en" src="../docs/folder-en.png" width="2040" height="1275" alt="The pointer of the AI on a text in the timeline, and the button to stop it" loading="lazy"><img class="zh" src="../docs/folder-zh.png" width="2040" height="1275" alt="AI 的指针停在时间线的文字上，上方有叫停按钮" loading="lazy"><figcaption><span class="en" lang="en">The steps in this picture come from a script.</span><span class="zh" lang="zh-CN">图中的步骤由脚本演示。</span></figcaption></figure></div></section>
+  </div><div class="gap ai"><h3><span class="en" lang="en">Edit together with your AI</span><span class="zh" lang="zh-CN">和你的 AI 一起剪</span></h3><p class="en" lang="en">Open a folder in Chrome or Edge and start your AI in it. Any agent that can read and write files can edit: it sees the video, reads what is said, cuts out slips, writes subtitles, lowers the music while you speak, and checks its own work. You see each step at once and can take it back. What you fixed, it cannot change.</p><p class="zh" lang="zh-CN">在 Chrome 或 Edge 里打开一个文件夹，在里面启动你的 AI。能读写文件的智能体都能剪：看画面，读出说了什么，剪掉口误，加字幕，说话时压低音乐，再检查自己的活。每一步你马上能看到，也能撤回。你定下的，它改不了。</p><figure><img class="en" src="../docs/editor-en.png" width="2040" height="1275" alt="On the right what the person decided and the list of what the AI did; below, the timeline" loading="lazy"><img class="zh" src="../docs/editor-zh.png" width="2040" height="1275" alt="右边是人定下的事和 AI 做的每一步，下面是时间线" loading="lazy"></figure></div></section>
   <section id="limits"><h2><span class="en" lang="en">Good to know</span><span class="zh" lang="zh-CN">使用前须知</span></h2>
   <ul class="limits">
     <li><span class="en" lang="en"><b>Browsers.</b> Tested in Chrome and Firefox. Safari is untested. It fits a phone-sized window, but a computer is more comfortable.</span><span class="zh" lang="zh-CN"><b>浏览器。</b>在 Chrome 和 Firefox 上测试过。Safari 没有测试。能适应手机大小的窗口，但电脑上更舒服。</span></li>
@@ -72,7 +73,7 @@ footer > div { border-top: 1px solid var(--line); padding: 30px 0 60px; display:
     <li><span class="en" lang="en"><b>With an AI,</b> what it looks at goes to its maker. cutpage itself uploads nothing; the speech recogniser is downloaded once and runs on your computer. The online page only counts visits (Cloudflare).</span><span class="zh" lang="zh-CN"><b>让 AI 来剪时，</b>它看到的画面会发给它的服务商。cutpage 自己不上传任何内容；语音识别只需下载一次，在你的电脑上运行。在线版只统计访问量（Cloudflare）。</span></li>
   </ul></section>
 </main>
-<footer><div><span class="en" lang="en">Built on <a href="https://mediabunny.dev">Mediabunny</a> (MPL-2.0).</span><span class="zh" lang="zh-CN">基于 <a href="https://mediabunny.dev">Mediabunny</a>（MPL-2.0）。</span><span class="en" lang="en">Pictures: <em>Big Buck Bunny</em>, © Blender Foundation, CC BY 3.0.</span><span class="zh" lang="zh-CN">图中画面：<em>Big Buck Bunny</em>，© Blender Foundation，CC BY 3.0。</span></div></footer>
+<footer><div><span class="en" lang="en">Built on <a href="https://mediabunny.dev">Mediabunny</a> (MPL-2.0).</span><span class="zh" lang="zh-CN">基于 <a href="https://mediabunny.dev">Mediabunny</a>（MPL-2.0）。</span><span class="en" lang="en">Footage: NASA, ESA. Music: <em>The Blue Danube</em>, U.S. Marine Band. Both in the public domain.</span><span class="zh" lang="zh-CN">素材：NASA、ESA；音乐：《蓝色多瑙河》，美国海军陆战队军乐团演奏。均属公有领域。</span></div></footer>
 <script>document.getElementById("language").onclick = () => { const root = document.documentElement; root.lang = root.lang === "en" ? "zh-CN" : "en"; };</script>
 </body>
 </html>

@@ -47,6 +47,12 @@ test("words follow the cuts, the speed and the sound of the clips", () => {
   const words = say("a b c d e f g h i j", 0, 1), heard = (...clips) => wordsOnTimeline(layout(clips), () => words).map((w) => `${w.text}${w.from.toFixed(1)}`);
   assert.deepEqual(heard(clip("x", 0, 2), clip("y", 5, 7, { speed: 2 })), ["a0.0", "b1.0", "f2.0", "g2.5"]); assert.deepEqual(heard(clip("x", 0, 2, { volume: 0 })), []);
 });
+test("a word that was heard as too long is not lost when the pause inside it is cut out", () => {
+  // From a real recording: "feather" was given 1.6 seconds, most of them a pause.
+  const words = [{ from: 30.24, to: 30.58, text: "falcon" }, { from: 30.58, to: 32.18, text: "feather" }, { from: 32.18, to: 32.3, text: "for" }], heard = (...clips) => wordsOnTimeline(layout(clips), () => words).map((w) => w.text);
+  assert.deepEqual(heard(clip("x", 28, 30.78), clip("y", 31.98, 33)), ["falcon", "feather", "for"]); assert.deepEqual(heard(clip("x", 28, 30.62), clip("y", 32.18, 33)), ["falcon", "for"], "a word that was cut out stays out");
+  assert.deepEqual(heard(clip("x", 28, 31), clip("y", 31, 33)), ["falcon", "feather", "for"], "never twice");
+});
 test("music goes down under speech and up again", () => {
   const song = { at: 2, start: 10, end: 30 }, curve = dips(song, [[4, 6], [6.5, 8], [15, 40]], { to: 0.2, fade: 0.5 }), at = (second) => loudnessAt(curve, second - 2 + 10);
   assert.deepEqual([2.5, 5, 6.2, 7.9, 9, 14, 16, 21].map(at), [1, 0.2, 0.2, 0.2, 1, 1, 0.2, 0.2]); assert.equal(at(3.75), 0.6); assert.ok(curve.every(([t], i) => !i || t > curve[i - 1][0]), JSON.stringify(curve)); assert.deepEqual(dips(song, [[0, 1]], { to: 0.2, fade: 0.5 }), []); assert.equal(loudnessAt(undefined, 3), 1);

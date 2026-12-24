@@ -157,7 +157,7 @@ async function step(name, action) {
     const result = await action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
     if (why) { stop(); project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
     const what = changes(JSON.parse(was), project);
-    if (what) { steps.push({ name, at: what.at, about: aboutStep(JSON.parse(was), what.ids), was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); refresh(); }
+    if (what) { steps.push({ name, at: what.at, about: aboutStep(JSON.parse(was), what.ids), was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (!document.activeElement.matches("textarea, input")) selected = null; refresh(); }
     return result;
   } finally { byAI--; }
 }
@@ -166,7 +166,7 @@ function aboutStep(was, ids) {
   const item = ids.length === 1 && find(ids[0])?.item, by = total(project) - total(was);
   return [item && (item.text || media.get(item.media)?.name), was.ratio !== project.ratio && project.ratio, Math.abs(by) >= 0.05 && `${by > 0 ? "+" : "−"}${Math.abs(by).toFixed(1)} ${t("seconds")}`].filter(Boolean).join(" · ");
 }
-function seen() { steps.length = 0; fresh.clear(); refresh(); }
+function seen() { steps.length = 0; unfolded.clear(); fresh.clear(); refresh(); }
 function takeBack(from) { const { was } = steps[from]; change(() => { project = JSON.parse(was); }); steps.length = from; if (!from) fresh.clear(); refresh(); }
 
 const AI_FOLDER_PROMPT = (name) => `Edit a video for me. My folder "${name}" is open in the video editor cutpage. Go to that folder and read cutpage-ai/HOW.md first; it explains how you edit there. Then ask me what I want.`;
@@ -391,14 +391,26 @@ function faceAt(time) {
   const inside = at.clip.start + Math.max(0, time - at.at) * at.clip.speed; let best = thumbs[0]; for (const p of thumbs) if (p.time <= inside) best = p;
   const { width: w, height: h } = best.picture, k = Math.max(128 / w, 76 / h); face.getContext("2d").drawImage(best.picture, (128 - w * k) / 2, (76 - h * k) / 2, w * k, h * k); return face;
 }
+// Many steps of one kind in a row, like sixteen subtitles, are one line that can be unfolded.
+const MANY = 3, unfolded = new Set();
+function grouped() {
+  const groups = []; steps.forEach((s, i) => { const one = { ...s, i }, last = groups.at(-1); if (last?.[0].name === s.name) last.push(one); else groups.push([one]); });
+  return groups.flatMap((g) => (g.length < MANY ? g : [{ ...g[0], at: Math.min(...g.map((s) => s.at)), about: `${g.length} ${t("places")}`, all: g }]));
+}
+function drawStep({ name, at, about, i, all }) {
+  const open = all && unfolded.has(i), press = () => { if (all) { if (open) unfolded.delete(i); else unfolded.add(i); drawSide(); } goTo(at); };
+  return [el("li", {}, el("button", { onclick: press, ...(all ? { ariaExpanded: String(open) } : {}) }, faceAt(at), el("small", {}, stamp(at)), el("span", {}, stepName(name), about ? el("small", {}, about) : null)), el("button", { title: t("takeBackFrom"), ariaLabel: t("takeBackFrom"), onclick: () => takeBack(i) }, icon("undo"))),
+    ...(open ? [...all].reverse().map((s) => el("li", { className: "part" }, el("button", { onclick: () => goTo(s.at) }, el("time", {}, stamp(s.at)), el("span", {}, s.about || stepName(s.name))))) : [])];
+}
 function drawOverview(box) {
   if (box.contains(document.activeElement) && document.activeElement.matches("textarea") && !byAI && box.querySelectorAll(".note").length === project.notes.length) return;
   let first = true;
-  const back = steps.map((s, i) => ({ ...s, i })).reverse().slice(0, 40);
-  box.replaceChildren(...[el("h2", { className: "who" }, t("youDecide")), media.size ? el("label", {}, el("span", {}, t("wish")), el("textarea", { id: "wish", rows: 3, value: project.wish, placeholder: t("wishExample"), oninput: (e) => { if (first) { remember(); first = false; } project.wish = e.target.value; drawButtons(); }, onblur: () => { first = true; } })) : null, drawDecided(), ...drawNotes(),
-    project.clips.length && !steps.length ? el("p", { className: "soft" }, t("nothing")) : null,
-    steps.length ? el("div", { id: "steps" }, el("h2", { className: "who ai" }, t("stepsByAI"), el("small", {}, `${stamp(total(JSON.parse(steps[0].was)))} → ${stamp(total(project))}`)), el("p", { className: "soft" }, t("stepsText")), el("ol", {}, back.map(({ name, at, about, i }) => el("li", {}, el("button", { onclick: () => goTo(at) }, faceAt(at), el("small", {}, stamp(at)), el("span", {}, stepName(name), about ? el("small", {}, about) : null)), el("button", { title: t("takeBackFrom"), ariaLabel: t("takeBackFrom"), onclick: () => takeBack(i) }, icon("undo"))))),
-      el("div", { className: "row" }, el("button", { onclick: () => takeBack(0) }, t("takeBackAll")), el("button", { className: "main", onclick: seen }, t("fine")))) : null].filter(Boolean));
+  const back = grouped().reverse().slice(0, 40);
+  // With steps to judge, judging is the work now, so they come first.
+  box.replaceChildren(...[steps.length ? el("div", { id: "steps" }, el("h2", { className: "who ai" }, t("stepsByAI"), el("small", {}, `${stamp(total(JSON.parse(steps[0].was)))} → ${stamp(total(project))}`)), el("p", { className: "soft" }, t("stepsText")), el("ol", {}, back.flatMap(drawStep)),
+      el("div", { className: "row" }, el("button", { onclick: () => takeBack(0) }, t("takeBackAll")), el("button", { className: "main", onclick: seen }, t("fine")))) : null,
+    el("h2", { className: "who" }, t("youDecide")), media.size ? el("label", {}, el("span", {}, t("wish")), el("textarea", { id: "wish", rows: 3, value: project.wish, placeholder: t("wishExample"), oninput: (e) => { if (first) { remember(); first = false; } project.wish = e.target.value; drawButtons(); }, onblur: () => { first = true; } })) : null, drawDecided(), ...drawNotes(),
+    project.clips.length && !steps.length ? el("p", { className: "soft" }, t("nothing")) : null].filter(Boolean));
 }
 const opened = new Set(); // parts of the side panel that are unfolded
 function drawSide() {
@@ -532,7 +544,7 @@ async function runExport(height, rate) {
   try {
     const result = await exportVideo(structuredClone(project), media, { height, rate, writable, signal: control.signal, progress });
     exported = what; if (!writable) save(result.blob, `${name}-cut.${result.ending}`);
-    dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), place ? el("p", {}, place.name) : null, el("p", { className: "soft" }, `${result.width}×${result.height}, ${rate} fps, ${((performance.now() - started) / 1000).toFixed(1)} ${t("seconds")}`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}-cut.${result.ending}`) }, t("again")), closeButton())));
+    dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), place ? el("p", {}, place.name) : null, el("p", { className: "soft" }, `${stamp(total(project))} · ${result.width}×${result.height} · ${rate} fps`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}-cut.${result.ending}`) }, t("again")), closeButton())));
     return { name: place?.name ?? `${name}-cut.${result.ending}`, width: result.width, height: result.height, sound: result.audio };
   } catch (error) {
     await place?.remove();
@@ -605,6 +617,7 @@ const ai = offerTools({
   select(id) { selected = id; refresh(); },
   travel: (back) => travel(...(back ? [past, future] : [future, past])),
   step, transcribe,
+  tell(what, m, part) { say(`${t(what)} ${m.name} · ${Math.round(part * 100)}%`); },
   cutPauses: (options) => cutPauses(project.clips.filter((c) => media.get(c.media).audio), options),
 });
 const ready = restore();

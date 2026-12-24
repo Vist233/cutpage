@@ -32,7 +32,7 @@ export class Folder {
   accepted() { return drop(this.box, "problem.txt"); }
   // The next letter: { steps } or { error }. Some AIs write the fields of input beside tool; that is taken, too.
   async letter() {
-    const text = await read(this.box, "do.json");
+    const text = await read(this.box, "do.json"); this.taken = text;
     if (!text?.trim()) return null;
     if (!whole(text) && ++this.halfLetter < PATIENCE) return null;
     this.halfLetter = 0;
@@ -40,7 +40,7 @@ export class Folder {
     const steps = Array.isArray(given) ? given : given?.steps ?? [given];
     return Array.isArray(steps) && steps.length && steps.every((s) => typeof s?.tool === "string") ? { steps: steps.map(({ tool, input, ...beside }) => ({ tool, input: input ?? beside })) } : { error: 'do.json must look like {"steps": [{"tool": "get_project", "input": {}}]}' };
   }
-  async answer(value) { await write(this.box, "done.json", `${JSON.stringify(value, null, 1)}\n`); await drop(this.box, "do.json"); }
+  async answer(value) { await write(this.box, "done.json", `${JSON.stringify(value, null, 1)}\n`); if ((await read(this.box, "do.json")) === this.taken) await drop(this.box, "do.json"); }
   async words(name) { const text = await read(this.box, name); return text && whole(text) ? JSON.parse(text) : null; }
   async picture(name, blob) { await write(this.box, name, blob); return `${BOX}/${name}`; }
   async free(place, name) { const [, stem, end] = name.match(/^(.*?)(\.[^.]*)?$/s); for (let i = 1; ; i++) { const next = i === 1 ? name : `${stem} ${i}${end || ""}`; try { await place.getFileHandle(next); } catch { return next; } } }

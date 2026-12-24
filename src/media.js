@@ -49,15 +49,21 @@ export async function picturesOfFile(media, times, tall) {
   for await (const frame of sink.canvasesAtTimestamps(times.map((t) => Math.min(t, media.duration - 0.001) + media.base))) out.push(take(frame?.canvas ?? new OffscreenCanvas(1, 1)));
   return out;
 }
-// The seconds at which the whole picture changes from one frame to the next. Looked for in steps, then frame by frame.
-const LOOK_STEP = 0.5, OTHER = 0.11;
-export async function scenesOf(media) {
+// The seconds at which the whole picture changes from one frame to the next, and stays changed: a flash is no new scene. Every frame is decoded once.
+const OTHER = 0.11, STAYS = 0.2;
+export async function scenesOf(media, progress) {
   const sink = new CanvasSink(media.video, { width: 32, height: 18, fit: "fill", poolSize: 2 }), found = [];
   const dots = (canvas) => { const { data } = canvas.getContext("2d").getImageData(0, 0, 32, 18), out = new Float32Array(32 * 18 * 3); for (let i = 0, k = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) out[k++] = data[i + c] / 255; return out; };
   const apart = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
-  const times = Array.from({ length: Math.ceil(media.duration / LOOK_STEP) + 1 }, (_, i) => Math.min(i * LOOK_STEP, media.duration - 0.001)); let old = null, i = 0; const near = [];
-  for await (const frame of sink.canvasesAtTimestamps(times.map((t) => t + media.base))) { if (frame) { const now = dots(frame.canvas); if (old && apart(old, now) > OTHER * 0.7) near.push([times[i - 1], times[i]]); old = now; } i++; }
-  for (const [from, to] of near) { let last = null, most = 0, at = 0; for await (const { canvas, timestamp } of sink.canvases(from + media.base, to + media.base + 0.05)) { const now = dots(canvas), by = last ? apart(last, now) : 0; if (by > most) { most = by; at = timestamp - media.base; } last = now; } if (most > OTHER && !(at - found.at(-1) < 0.1)) found.push(at); }
+  let last = null, maybe = null, told = performance.now();
+  for await (const { canvas, timestamp } of sink.canvases()) {
+    const now = dots(canvas), at = timestamp - media.base, by = last ? apart(last, now) : 0;
+    if (maybe && at - maybe.at >= STAYS) { if (apart(maybe.before, now) > OTHER * 0.7) found.push(maybe.at); maybe = null; }
+    if (by > OTHER && !(maybe && maybe.by >= by)) maybe = { at, by, before: maybe?.before ?? last };
+    last = now;
+    if (performance.now() - told > 500) { told = performance.now(); progress?.(at / media.duration); await new Promise((r) => setTimeout(r)); }
+  }
+  if (maybe && apart(maybe.before, last) > OTHER * 0.7) found.push(maybe.at);
   return found;
 }
 

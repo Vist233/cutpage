@@ -39,6 +39,12 @@ test("an AI looks at files before it uses them: pictures, scenes, beat, loudness
   const { changes } = await call(page, "find_scenes", { file: name }); assert.equal(changes.length, 2); near(changes[0], 2, 0.05); near(changes[1], 4, 0.05); const beat = await call(page, "find_beats", { file: "beat.wav" }); near(beat.bpm, 120, 1); const off = beat.beats[20] * 2; near(off, Math.round(off), 0.12); assert.match((await call(page, "find_beats", { file: name })).error, /No clear beat/);
   const heard = await call(page, "listen"); near(heard.loudness[0].decibels, -11, 0.8); await call(page, "change", { id: ids[0], volume: 0.5 }); near((await call(page, "listen")).loudness[0].decibels, -17, 0.8); assert.deepEqual(errors, []);
 });
+test("the check hears both sides and the volume, as the export does", async () => {
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.1*sin(2*PI*440*t)|0.5*sin(2*PI*440*t)':d=3:s=48000", at("sides.wav")]); const { page } = await begin("sides.wav"); const { music } = await call(page, "get_project"); near((await call(page, "check")).peakDecibels, -6, 0.3); await call(page, "change", { id: music[0].id, volume: 1.5 }); near((await call(page, "check")).peakDecibels, -2.5, 0.3);
+});
+test("a flash is no new scene", async () => {
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=320x180:r=30:d=4", "-vf", "drawbox=c=white:t=fill:enable='between(t,1,1.05)',drawbox=c=red:t=fill:enable='gte(t,3)'", "-c:v", "libx264", "-pix_fmt", "yuv420p", at("flash.mp4")]); const { page } = await begin("flash.mp4"); const { changes } = await call(page, "find_scenes", { file: "flash.mp4" }); assert.equal(changes.length, 1, String(changes)); near(changes[0], 3, 0.05);
+});
 test("texts appear softly", async () => { const { page } = await begin("white.png"); await call(page, "add_text", { text: "██████", at: 0, length: 3, y: 0.5, style: "plain", textColor: "#000000", size: 0.2, fade: 1 }); const out = await exported(page, "soft"), [half] = rgb(out.path, 0.5); assert.ok(half > 90 && half < 170, `${half}`); assert.equal(color(out.path, 1.5), "black"); });
 test("the person says something about a moment, the AI does it", async () => {
   const { page, errors } = await begin("rgb.$"); await seek(page, 3); await page.click("#note"); await page.keyboard.type("too long here"); assert.equal(await page.locator(".note-mark").count(), 1);

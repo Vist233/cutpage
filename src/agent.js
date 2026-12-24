@@ -8,7 +8,7 @@ import { soundOf, SIZES } from "./words.js";
 import { findBeats, sentences, subtitleLines, wordsOnTimeline, dips } from "./senses.js";
 import { FIELDS, SOURCE, WORDS, number, word, list, id, seconds, problem } from "./fields.js";
 import { check } from "./check.js";
-import { t } from "./text.js";
+import { t, code, stepName } from "./text.js";
 
 const round = (n) => Math.round(n * 1000) / 1000;
 // `editor` is what main.js allows: { project(), media, find, change, step, select, goTo, now, play, stop, cutPauses, exportFile, travel }.
@@ -66,7 +66,7 @@ export function offerTools(editor) {
           const edges = [0, ...loud.flat(), long];
           for (let i = 0; i < edges.length; i += 2) if (edges[i + 1] - edges[i] >= shortest) pauses.push([round(at + edges[i] / clip.speed), round(at + Math.min(long, edges[i + 1]) / clip.speed)]);
         }
-        return { pauses, loudness, clipsWithoutSound: editor.project().clips.filter((c) => !editor.media.get(c.media).audio).map((c) => c.id) };
+        return { pauses, loudness, ...(!pauses.length && quiet > 20 ? { hint: "No pauses. With noise or hiss under the voice, try again with quiet 20 or 15." } : {}), clipsWithoutSound: editor.project().clips.filter((c) => !editor.media.get(c.media).audio).map((c) => c.id) };
       } },
     { name: "transcribe", read: true, description: "Writes down what is said, with times: of one file (seconds of the file), or without file of the edit as it is now (seconds of the timeline). It runs on the person's computer. The first time it downloads the recogniser, about 80 MB (quick) or 210 MB (better, for quiet, fast or Chinese speech), and it takes a while. The result is kept. Single words and names can be wrong, Chinese may come in traditional characters: when you write subtitles, correct them and use add_subtitles. It leaves out some 'um' and repeated words.",
       input: { file: word("id or name of the file"), language: word("for example english, chinese, german; it is guessed when missing"), size: word("which recogniser", Object.keys(SIZES)), words: { type: "boolean", description: "true: also each word as [from, to, word], to cut exactly" }, again: { type: "boolean", description: "do it again, for example in another language" } }, aim: () => $("files"),
@@ -86,9 +86,9 @@ export function offerTools(editor) {
         editor.change((p) => { p.texts.push(...lines.map((x) => ({ id: newId(), size: 0.06, color: "#ffffff", style: "outline", x: 0.5, y: 0.85, ...x }))); });
         return after({ added: lines.length });
       } },
-    { name: "find_scenes", read: true, description: "Finds the seconds of a file where the picture changes at once, usually cuts or a new camera.", input: { file: word("id or name of the file") }, need: ["file"], aim: () => $("files"), async run({ file }) { const m = fileOf(file); if (m.kind !== "video") throw new Error(`${m.name} is not a video.`); return { changes: (await scenesOf(m)).map(round) }; } },
-    { name: "find_beats", read: true, description: "Finds the beat of a piece of music: beats per minute and the second of each beat in the file. To cut to the music, let clips end on beats.", input: { file: word("id or name of the file") }, need: ["file"], aim: () => $("files"), async run({ file }) { const m = fileOf(file); if (!m.audio) throw new Error(`${m.name} has no sound.`); const found = findBeats(await soundOf(m, 0, Math.min(m.duration, 600), 22050), 22050); if (!found) throw new Error("No clear beat was found."); return found; } },
-    { name: "lower_music_under_speech", description: "Makes the music softer while there is sound in the clips, and full again in between. Do it after cutting; doing it again replaces the old one.", input: { to: number("loudness of the music under speech, as a part of its own; 0.25 is usual", [0, 1]), fade: number("seconds to go down and up", [0.05, 3]) }, aim: () => $("music"),
+    { name: "find_scenes", read: true, description: "Finds the seconds of a file where the picture changes at once, usually cuts or a new camera. It goes through every frame: a long file takes minutes.", input: { file: word("id or name of the file") }, need: ["file"], aim: () => $("files"), async run({ file }) { const m = fileOf(file); if (m.kind !== "video") throw new Error(`${m.name} is not a video.`); return { changes: (await scenesOf(m, (part) => editor.tell("looking", m, part))).map(round) }; } },
+    { name: "find_beats", read: true, description: "Finds the beat of a piece of music: beats per minute and the second of each beat in the file. To cut to the music, let clips end on beats.", input: { file: word("id or name of the file") }, need: ["file"], aim: () => $("files"), async run({ file }) { const m = fileOf(file); if (!m.audio) throw new Error(`${m.name} has no sound.`); const found = findBeats(await soundOf(m, 0, Math.min(m.duration, 600), 22050), 22050); if (!found) throw new Error("No clear beat was found. Waltzes and free tempo have none that can be measured here; listen shows where the music is loud, or measure it with your own programs."); return found; } },
+    { name: "lower_music_under_speech", description: "Makes the music softer while there is sound in the clips, and full again in between. It follows the loudness of the clips, so with constant noise in them it sees no pauses: then set curve on the music yourself. Do it after cutting; doing it again replaces the old one.", input: { to: number("loudness of the music under speech, as a part of its own; 0.25 is usual", [0, 1]), fade: number("seconds to go down and up", [0.05, 3]) }, aim: () => $("music"),
       async run({ to = 0.25, fade = 0.4 }) {
         const p = editor.project(), speech = [];
         if (!p.music.length) throw new Error("There is no music on the timeline.");
@@ -97,7 +97,7 @@ export function offerTools(editor) {
         editor.change((q) => { for (const x of q.music) x.curve = dips(x, speech, { to, fade }); });
         return after({ softer: speech.map((s) => s.map(round)) });
       } },
-    { name: "show_closer", description: "Moves slowly into a point of the picture for a while, and back: to show a button, a face, a detail. It splits the clip at these times.", input: { from: seconds("begin"), to: seconds("end"), x: number("the point in the finished picture that should come to the middle, 0 left to 1 right", [0, 1]), y: number("0 top to 1 bottom", [0, 1]), zoom: number("how close", [1.05, 4]), move: number("seconds of each movement; 0.6 is usual", [0.1, 5]) }, need: ["from", "to", "x", "y"], aim: () => $("preview"),
+    { name: "show_closer", description: "Moves slowly into a point of the picture for a while, and back: to show a button, a face, a detail. It splits the clip at these times. Both must lie in one clip, so do it before you cut the pauses in it, or set zoom, x, y and to on the clips yourself.", input: { from: seconds("begin"), to: seconds("end"), x: number("the point in the finished picture that should come to the middle, 0 left to 1 right", [0, 1]), y: number("0 top to 1 bottom", [0, 1]), zoom: number("how close", [1.05, 4]), move: number("seconds of each movement; 0.6 is usual", [0.1, 5]) }, need: ["from", "to", "x", "y"], aim: () => $("preview"),
       run({ from, to, x, y, zoom = 1.8, move = 0.6 }) {
         const p = editor.project(), place = layout(p.clips).find((c) => from >= c.at - 0.001 && to <= c.at + c.length + 0.001);
         if (!place || to - from < 2 * move + 0.1) throw new Error(`from and to must lie in one clip and be at least ${(2 * move + 0.1).toFixed(1)} s apart. The clips: ${layout(p.clips).map((c) => `${round(c.at)} to ${round(c.at + c.length)}`).join(", ")}`);
@@ -115,7 +115,7 @@ export function offerTools(editor) {
     { name: "note_done", description: "Removes a note of the person, of an item or of a time, after you did what it asks for.", input: { id }, need: ["id"], aim: ({ id: key }) => item(key), run({ id: key }) { if (editor.project().notes.some((n) => n.id === key)) { editor.change((p) => { p.notes = p.notes.filter((n) => n.id !== key); }); return after(); } const { item: x } = found(key); editor.change(() => { x.note = ""; }); return after(); } },
     { name: "go_to", read: true, description: "Moves the playhead, so that the person and you see that moment.", input: { time: seconds("the moment") }, need: ["time"], aim: () => $("head"), run: ({ time }) => { editor.goTo(time); return { playhead: round(editor.now()) }; } },
     { name: "play", read: true, description: "Plays the edit for the person, or stops it.", input: { on: { type: "boolean", description: "false stops" } }, aim: () => $("play"), run: async ({ on = true }) => { fresh(); if (on) await editor.play(); else editor.stop(); return { playing: on }; } },
-    { name: "add", description: "Puts a file that the person has opened onto the timeline: into the row of clips, on top of the picture, or as music under it.",
+    { name: "add", description: "Puts a file that the person has opened onto the timeline: into the row of clips, on top of the picture, or as music under it. Music begins at volume 0.4.",
       input: { file: word("id or name of the file"), track: word("where", ["clips", "overlays", "music"]), before: word("id of the clip it comes before; the end when missing"), at: seconds("begin, for overlays and music"), ...SOURCE }, need: ["file", "track"], aim: () => $("files"),
       run({ file, track, before, at = 0, start = 0, end }) {
         const m = fileOf(file), key = newId();
@@ -133,8 +133,6 @@ export function offerTools(editor) {
       } },
     { name: "change", description: "Changes one item: times, speed, volume, fades, place, size, colours, words. Only the given fields change. A clip in the row has no at: its place follows from the order.",
       input: { id, ...FIELDS.clips, ...FIELDS.overlays, ...FIELDS.music, ...FIELDS.texts, size: number("overlay: width, text: height of the letters, as part of the picture", [LIMITS.textSize[0], LIMITS.size[1]]) }, need: ["id"], aim: ({ id: key }) => item(key),
-      // Second stop of the pointer: the control in the side panel.
-      then: (input) => { const name = Object.keys(input).find((k) => k !== "id"); return $("side").querySelector(`[data-key="${name === "textColor" ? "color" : name}"]`); },
       run({ id: key, ...values }) {
         const { track, item: x } = found(key), bad = problem(values, { type: "object", properties: FIELDS[track] });
         if (bad) throw new Error(bad.replaceAll("input.", ""));
@@ -169,7 +167,7 @@ export function offerTools(editor) {
       run({ srt }) { fresh(); const lines = readSubtitles(srt); if (!lines.length) throw new Error("No subtitles found. Each needs a line like 00:00:01,000 --> 00:00:02,500 and then the words, with an empty line between them."); editor.change((p) => { p.texts.push(...lines.map((x) => ({ id: newId(), size: 0.06, color: "#ffffff", style: "outline", x: 0.5, y: 0.85, ...x }))); }); return after({ added: lines.length }); } },
     { name: "set_shape", description: "Shape of the video. 9:16 is for phones.", input: { ratio: word("width to height", Object.keys(RATIOS)) }, need: ["ratio"], aim: () => $("ratios"), run({ ratio }) { editor.change((p) => { p.ratio = ratio; }); return { ratio }; } },
     { name: "undo", description: "Takes back the last steps, also those of the person. A negative number does them again.", input: { steps: number("how many", [-50, 50]) }, aim: ({ steps = 1 }) => $(steps < 0 ? "redo" : "undo"), run({ steps = 1 }) { for (let i = 0; i < Math.abs(steps); i++) editor.travel(steps > 0); return after(); } },
-    { name: "export", description: "Writes the finished video into the downloads of the person. Answers when it is done, which can take as long as the video or longer. Ask the person first.", input: { height: { type: "number", description: "short side in pixels", enum: [720, 1080, 1440, 2160] }, rate: { type: "number", description: "frames per second", enum: [24, 25, 30, 60] } }, aim: () => $("export"), run: async ({ height = 1080, rate = 30 }) => { fresh(); const done = await editor.exportFile(height, rate); if (done.failed) throw new Error(done.failed); return done; } },
+    { name: "export", description: "Writes the finished video: into finished/ when a folder is open, otherwise into the downloads of the person. The answer names the kind of sound; opus is what a browser writes that cannot write AAC, and some phones and editors cannot play it. Answers when it is done, which can take as long as the video or longer. Ask the person first.", input: { height: { type: "number", description: "short side in pixels", enum: [720, 1080, 1440, 2160] }, rate: { type: "number", description: "frames per second", enum: [24, 25, 30, 60] } }, aim: () => $("export"), run: async ({ height = 1080, rate = 30 }) => { fresh(); const done = await editor.exportFile(height, rate); if (done.failed) throw new Error(done.failed); return done; } },
   ].map((tool) => ({ ...tool, schema: { type: "object", properties: tool.input || {}, required: tool.need || [], additionalProperties: false } }));
 
   const clipUnder = (time) => { const place = layout(editor.project().clips).find((c) => time >= c.at && time < c.at + c.length); return place ? item(place.clip.id) : $("clips"); };
@@ -183,8 +181,6 @@ export function offerTools(editor) {
       const bad = problem(input, tool.schema);
       if (bad) throw new Error(bad);
       if (stopped) throw new Error("The person has stopped you. Ask them before you go on; they can press the button in the page to let you continue.");
-      const { track } = (input.id && editor.find(input.id)) || {};
-      if (track) editor.select(input.id);
       await pointer.goTo(tool.aim?.(input), name);
       if (tool.then) await pointer.goTo(tool.then(input), name);
       if (stopped) throw new Error("The person has stopped you.");
@@ -223,15 +219,15 @@ Write \`cutpage-ai/do.json\`, wait until it is gone, then read \`cutpage-ai/done
     for i in $(seq 600); do [ -e cutpage-ai/do.json ] || break; sleep 0.2; done; cat cutpage-ai/done.json
 
 Steps run in order and stop at the first error; the error says what to do instead. \`look\` saves its picture in cutpage-ai; open that file to see it.
-If do.json is still there after a while, the page is closed: ask the person to open cutpage and this folder in it.
+transcribe, find_scenes and export of a long video take minutes; do.json stays until they are done, and nothing else runs meanwhile. Only when a short step like get_project stays, the page is closed: ask the person to open cutpage and this folder in it.
 
 ## Way 2: the file
 \`cutpage.json\` is the edit. Change it, and the video changes. Clips follow each other in their order; overlays, texts and music have \`at\`. Leave out the id of a new item, and what is as usual. Keep \`rev\` as you read it.
-When a change cannot be accepted, the old edit comes back and \`cutpage-ai/problem.txt\` says why. Way 1 is safer for cutting.
+When a change cannot be accepted, the old edit comes back and \`cutpage-ai/problem.txt\` says why. Way 1 is safer for cutting; this way is quicker for many changes at once, for example the look of all texts. But the person sees it as one step: with tools they can follow, judge and take back each change. A clip with everything: \`{"file": "a.mp4", "start": 2, "end": 6, "speed": 1.5, "fit": "cover", "zoom": 1, "x": 0.5, "y": 0.5, "to": {"zoom": 1.3}, "volume": 0, "melt": 0.3}\`.
 
 ## How to work
 ${ORDER}
-Slips and repeats: transcribe with words, compare the sentences, keep the last good one. Cut from the first word of the spoiled try to the first word of the good one; the times of words are exact where there is a pause.
+Slips and repeats: transcribe with words, compare the sentences, keep the last good one. Cut from the first word of the spoiled try to the first word of the good one; the times of words can be a few tenths of a second off, and a word may be given the pause behind it: compare with listen before you cut close to a word.
 Whatever cutpage has no tool for (a title card, a chart, a sound effect, a cleaned voice track), make it as a file with your own programs and put it into this folder; it appears in cutpage at once. A PNG may be transparent.
 Do not change the videos themselves. Finished videos go to \`finished/\`.
 
@@ -299,7 +295,7 @@ function makePointer() {
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
       const box = target.getBoundingClientRect(), x = Math.min(innerWidth - 20, Math.max(4, box.left + Math.min(box.width / 2, 300))), y = Math.min(innerHeight - 20, Math.max(4, box.top + box.height / 2));
       if (arrow.hidden) { arrow.style.transition = "none"; arrow.style.transform = `translate(${innerWidth / 2}px, ${innerHeight / 2}px)`; arrow.hidden = false; arrow.getBoundingClientRect(); arrow.style.transition = ""; }
-      arrow.lastElementChild.textContent = what.replaceAll("_", " "); arrow.style.transform = `translate(${x}px, ${y}px)`;
+      arrow.lastElementChild.textContent = code() === "zh" ? stepName(what) : what.replaceAll("_", " "); arrow.style.transform = `translate(${x}px, ${y}px)`;
       await wait(GLIDE); arrow.classList.add("press"); await wait(REST); arrow.classList.remove("press");
     },
   };
