@@ -12,6 +12,8 @@ English | [简体中文](README.zh-CN.md)
 
 ## Start
 
+**[Use it online](https://cutpage.zhangyvjing.com/)** (your files still stay on your computer), or keep it as a file:
+
 1. Download [`cutpage.html`](https://github.com/Vist233/cutpage/releases/latest/download/cutpage.html).
 2. Open it in Chrome or Edge on a computer.
 3. Drop in your videos.
@@ -53,11 +55,11 @@ with a Playwright or Chrome DevTools connection can.
 For developers: `cutpage.help()` explains everything to the AI, `cutpage.tools` lists the tools with JSON schemas, `await cutpage.run("cut_out", { ranges: [[2, 4]] })` does a step. The same tools are offered through
 [WebMCP](https://github.com/webmachinelearning/webmcp) where the browser has it; that standard is still changing. `node test/ai.mjs` lets a free model edit a test video and measures the result.
 
-cutpage itself sends nothing. What your AI looks at goes to its maker.
+cutpage itself sends nothing. What your AI looks at goes to its maker. The online page counts visits with Cloudflare Web Analytics, which sees nothing of your files; the downloaded file has no counter.
 
 ## Good to know
 
-- **Browsers.** Tested automatically in Chrome and Firefox. Safari is untested. Phones are too small for it.
+- **Browsers.** Tested automatically in Chrome and Firefox. Safari is untested. The page fits a phone-sized window, but a computer is far more comfortable.
 - **Formats.** MP4, MOV, WebM, MKV, MP3, WAV, OGG, FLAC and more, as far as your browser can decode them. HEVC from iPhones depends on the computer.
 - **Sound.** Where the browser cannot write AAC (Chrome on Linux, Firefox), the MP4 gets Opus sound. Most players are fine with that, some phones and editors are not.
 - **Where your work is kept.** In this browser, with a copy of the files, so large videos need that much free space. One edit at a time; *New* removes it. A private window keeps nothing, and the

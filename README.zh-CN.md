@@ -12,6 +12,8 @@
 
 ## 开始
 
+**[在线直接用](https://cutpage.zhangyvjing.com/)**（素材同样不离开你的电脑），或者存成文件：
+
 1. 下载 [`cutpage.html`](https://github.com/Vist233/cutpage/releases/latest/download/cutpage.html)。
 2. 在电脑上用 Chrome 或 Edge 打开。
 3. 把视频拖进去。
@@ -51,11 +53,11 @@
 
 开发者：`cutpage.help()` 会向 AI 说明一切，`cutpage.tools` 列出工具和 JSON schema，`await cutpage.run("cut_out", { ranges: [[2, 4]] })` 执行一步。浏览器支持 [WebMCP](https://github.com/webmachinelearning/webmcp) 时也会提供同样的工具，不过这个标准还在变。`node test/ai.mjs` 会让一个免费模型剪一段测试视频，并测量成片。
 
-cutpage 自己不发送任何内容，但 AI 看到的画面会发给它的服务商。
+cutpage 自己不发送任何内容，但 AI 看到的画面会发给它的服务商。在线版用 Cloudflare 统计访问量，接触不到你的素材；下载的文件里没有统计。
 
 ## 说明
 
-- **浏览器**：在 Chrome 和 Firefox 上做了自动测试，Safari 没有测试过。手机屏幕太小，不适合使用。
+- **浏览器**：在 Chrome 和 Firefox 上做了自动测试，Safari 没有测试过。页面能适应手机大小的窗口，但在电脑上用舒服得多。
 - **格式**：MP4、MOV、WebM、MKV、MP3、WAV、OGG、FLAC 等，取决于浏览器能否解码。iPhone 的 HEVC 视频能不能打开取决于电脑。
 - **声音**：浏览器不能写 AAC 时（Linux 上的 Chrome、Firefox），MP4 里的声音是 Opus。多数播放器支持，部分手机和剪辑软件不支持。
 - **剪辑保存在哪里**：在这个浏览器里，素材也会存一份，所以大视频需要同样大的剩余空间。同时只保存一个剪辑，点“新建”会清除。隐私窗口不会保存，页面会提示。浏览器之外只有导出的成片。

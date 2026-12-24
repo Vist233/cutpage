@@ -72,7 +72,17 @@ test("a video without sound: no pauses to look for, export without a sound track
   assert.equal(await page.locator("#side").getByLabel("Volume", { exact: true }).count(), 0); const out = await exported(page, "mute"); assert.equal(out.audio, undefined); assert.deepEqual(errors, []);
 });
 
+test("a phone: everything can be reached, a video is cut", async () => {
+  const { page, errors } = await start("rgb.$"); await page.setViewportSize({ width: 390, height: 800 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await add(page, "white.png"); assert.equal(await length(page), 10);
+  for (const id of ["add", "export", "ai", "fresh", "play", "split", "remove", "silence", "text", "undo"]) { await page.locator(`#${id}`).scrollIntoViewIfNeeded(); const b = await boxOf(page, `#${id}`); assert.ok(b.width > 0 && b.x >= 0 && b.x + b.width <= 390, `${id} ${JSON.stringify(b)}`); }
+  await page.locator("#remove").click(); assert.equal(await length(page), 6); await page.locator("#clips .item").click(); await slide(page, "Speed", 2); assert.equal(await length(page), 3); assert.deepEqual(errors, []);
+});
+
+// On the deployed page Cloudflare counts visits: small messages to its own address, never as large as a file.
+const counter = (r) => process.env.ADDRESS && /(^|\.)cloudflareinsights\.com$|^cutpage\./.test(new URL(r.url()).hostname) && (r.postDataBuffer()?.length ?? 0) < 20_000;
+
 test("nothing is sent anywhere", async () => {
-  const { page, context } = await visit(await newContext()), sent = []; context.on("request", (r) => { if (/^(https?|wss?):/.test(r.url())) sent.push(r.url()); });
+  const { page, context } = await visit(await newContext()), sent = []; context.on("request", (r) => { if (/^(https?|wss?):/.test(r.url()) && !counter(r)) sent.push(r.url()); });
   await add(page, "rgb.$"); await slide(page, "Volume", 0.5); await exported(page, "private"); assert.deepEqual(sent, []);
 });

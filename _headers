@@ -1,0 +1,4 @@
+# Cloudflare Pages. The policy makes the browser itself refuse requests to other servers. The one exception is Cloudflare's visit counter.
+/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self' blob: data: https://cloudflareinsights.com; worker-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

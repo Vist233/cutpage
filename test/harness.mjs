@@ -23,7 +23,7 @@ before(async () => {
   ffmpeg("-f", "lavfi", "-i", "color=white:s=300x300", "-frames:v", "1", at("white.png"));
   ffmpeg("-f", "lavfi", "-i", "color=red:s=160x180", "-f", "lavfi", "-i", "color=blue:s=160x180", "-filter_complex", "hstack", "-frames:v", "1", at("halves.png"));
   ffmpeg("-f", "lavfi", "-i", "color=yellow:s=320x180:r=30:d=2", "-an", ...codec.slice(0, 4), at(open ? "mute.webm" : "mute.mp4"));
-  browser = kind === "firefox" ? await engines.firefox.launch({ firefoxUserPrefs: { "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true } }) : await engines.chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], ...(open ? {} : { channel: "chrome" }) });
+  browser = kind === "webkit" ? await engines.webkit.launch() : kind === "firefox" ? await engines.firefox.launch({ firefoxUserPrefs: { "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true } }) : await engines.chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], ...(open ? {} : { channel: "chrome" }) });
 });
 after(() => browser?.close());
 export const file = (name) => at(name.replace("$", open ? "webm" : "mp4"));
@@ -33,7 +33,7 @@ export async function visit(context) {
   page.setDefaultTimeout(30_000);
   page.on("pageerror", (e) => errors.push(String(e))); page.on("console", (m) => { if (["warning", "error"].includes(m.type()) && !m.text().includes("willReadFrequently")) errors.push(m.text()); });
   page.on("dialog", (d) => d.accept());
-  await page.goto(pathToFileURL("cutpage.html").href);
+  await page.goto(process.env.ADDRESS || pathToFileURL("cutpage.html").href);
   return { page, errors, context };
 }
 export const newContext = () => browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 860 }, acceptDownloads: true });
