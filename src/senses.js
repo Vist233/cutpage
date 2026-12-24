@@ -2,8 +2,16 @@
 const round = (v) => Math.round(v * 1000) / 1000;
 const CJK = /[⺀-鿿가-힯]/;
 
-// The beat of music. `samples` at `rate`. Returns { bpm, beats } or null when there is no clear beat.
+// The beat of music. `samples` at `rate`. Returns { bpm, beats } or null when there is no clear beat. When people play, the tempo changes; then { bpm, beats, changing: true }.
+// A steady grid is exact, but beside the music as soon as the tempo changes a little. So the beats that lie better on the beginnings of notes win.
 export function findBeats(samples, rate) {
+  const steady = steadyBeats(samples, rate), on = onsets(samples, rate), changing = changingBeats(on, rate);
+  if (!steady || !changing) return steady || changing;
+  const hit = ({ beats }) => beats.reduce((sum, b) => { const i = Math.round(b * perSecond(rate)); return sum + Math.max(on[i - 2] || 0, on[i - 1] || 0, on[i] || 0, on[i + 1] || 0, on[i + 2] || 0); }, 0) / beats.length;
+  return hit(changing) > hit(steady) * 1.15 ? changing : steady;
+}
+const stepOf = (rate) => Math.round(rate / 100), perSecond = (rate) => rate / stepOf(rate); // about 100 values a second
+function steadyBeats(samples, rate) {
   const step = Math.round(rate / 100), n = Math.floor(samples.length / step), rise = new Float32Array(n); let before = 0;
   for (let i = 0; i < n; i++) { let sum = 0; for (let k = i * step; k < (i + 1) * step; k++) sum += samples[k] * samples[k]; const loud = Math.log10(1e-5 + sum / step); rise[i] = Math.max(0, i ? loud - before : 0); before = loud; }
   const mean = rise.reduce((a, b) => a + b, 0) / n, flux = rise.map((v) => v - mean), power = flux.reduce((a, v) => a + v * v, 0);
@@ -20,6 +28,42 @@ export function findBeats(samples, rate) {
   const beats = []; let at = start;
   while (at < n) { let top = Math.round(at); for (let i = Math.round(at) - 4; i <= at + 4; i++) if ((rise[i] || 0) > (rise[top] || 0)) top = i; if ((rise[top] || 0) > 4 * mean) at = (at + top) / 2; beats.push(round((at * step) / rate)); at += exact; }
   return { bpm: Math.round((60 * rate) / step / exact), beats };
+}
+
+// Where notes begin, 100 values a second: how much louder each of four bands gets. A tone hides in the whole sound, but not in its own band.
+function onsets(samples, rate) {
+  const step = stepOf(rate), n = Math.floor(samples.length / step), pass = [200, 800, 3000].map((f) => 1 - Math.exp((-2 * Math.PI * f) / rate)), low = [0, 0, 0], before = [], out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const power = [0, 0, 0, 0];
+    for (let k = i * step; k < (i + 1) * step; k++) {
+      const v = samples[k]; for (let b = 0; b < 3; b++) low[b] += pass[b] * (v - low[b]);
+      power[0] += low[0] ** 2; power[1] += (low[1] - low[0]) ** 2; power[2] += (low[2] - low[1]) ** 2; power[3] += (v - low[2]) ** 2;
+    }
+    power.forEach((p, b) => { const loud = Math.log10(1e-6 + p / step); if (i) out[i] += Math.max(0, loud - before[b]); before[b] = i ? (before[b] + loud) / 2 : loud; });
+  }
+  return out;
+}
+// The usual distance of beats from windows of eight seconds, then the row of beats that hits the most onsets and keeps nearly that distance from one to the next.
+const WINDOW = 800, SURE = 0.13, KEEP = 60;
+function changingBeats(on, rate) {
+  const n = on.length, alike = new Float32Array(202); let used = 0;
+  for (let a = 0; a + WINDOW <= n; a += WINDOW / 2) {
+    const part = on.subarray(a, a + WINDOW), mean = part.reduce((x, y) => x + y, 0) / WINDOW, power = part.reduce((x, y) => x + (y - mean) ** 2, 0);
+    if (power < 1e-4 * WINDOW) continue;
+    used++; for (let lag = 33; lag < 202; lag++) { let s = 0; for (let i = lag; i < WINDOW; i++) s += (part[i] - mean) * (part[i - lag] - mean); alike[lag] += (s / power) * (WINDOW / (WINDOW - lag)); }
+  }
+  let best = 0, period = 0;
+  for (let lag = 33; lag <= 100; lag++) { const v = ((alike[lag] + 0.5 * alike[2 * lag]) / Math.max(1, used)) * (1 - Math.abs(Math.log2(lag / 60)) * 0.15); if (v > best) { best = v; period = lag; } }
+  if (best < SURE) return null;
+  const mean = on.reduce((x, y) => x + y, 0) / n, spread = Math.sqrt(on.reduce((x, y) => x + (y - mean) ** 2, 0) / n), score = new Float32Array(n), from = new Int32Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    let most = 0; for (let j = Math.max(0, i - Math.round(period * 1.6)); j <= i - Math.round(period * 0.6); j++) { const v = score[j] - KEEP * Math.log((i - j) / period) ** 2; if (v > most) { most = v; from[i] = j; } }
+    score[i] = most + ((on[i - 1] || 0) / 2 + on[i] + (on[i + 1] || 0) / 2) / 2 / spread;
+  }
+  let at = n - 1; for (let i = Math.max(0, n - Math.round(period * 1.2)); i < n; i++) if (score[i] > score[at]) at = i;
+  const beats = []; for (; at >= 0; at = from[at]) beats.push(round(at / perSecond(rate)));
+  beats.reverse(); const gaps = beats.slice(1).map((b, i) => b - beats[i]).sort((a, b) => a - b);
+  return { bpm: Math.round(60 / gaps[Math.floor(gaps.length / 2)]), beats, changing: true };
 }
 
 // Parts of at most `longest` seconds for the recogniser, cut where it is quiet; parts without sound are left out.

@@ -45,3 +45,10 @@ export function changes(before, after) {
   if (!times.length && before.ratio === after.ratio && before.wish === after.wish && same(before.notes, after.notes) && same([...old.keys()], [...now.keys()])) return null;
   return { ids, at: times.length ? Math.min(...times) : 0 };
 }
+// What kinds of things a step changed about these items, for example ["speed", "framed"], so that the list can say more than "changed".
+const KINDS = { speed: ["speed"], framed: ["zoom", "x", "y", "to", "fit", "turn", "mirror", "size"], loudness: ["volume", "curve"], length: ["start", "end", "length"], colours: ["bright", "contrast", "color", "textColor", "style"], words: ["text"], place: ["at"], faded: ["fade", "fadeIn", "fadeOut", "melt"], hidden: ["hide"] };
+export function kinds(before, after, ids) {
+  const old = places(before), now = places(after), fields = new Set();
+  for (const id of ids) { const a = old.get(id)?.item, b = now.get(id)?.item; if (a && b) for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) if (!same(a[key], b[key])) fields.add(key); }
+  return Object.keys(KINDS).filter((kind) => KINDS[kind].some((key) => fields.has(key)));
+}

@@ -6,7 +6,7 @@ import { offerTools } from "./agent.js";
 import { openStore } from "./store.js";
 import { Folder, canOpenFolders, allowed, everyMoment } from "./folder.js";
 import { writeEdit, readEdit } from "./edit-file.js";
-import { broken, widen, changes } from "./rules.js";
+import { broken, widen, changes, kinds } from "./rules.js";
 import { wordsOf } from "./words.js";
 import { icon } from "./icons.js";
 import { t, code, other, switchLanguage, stepName } from "./text.js";
@@ -157,14 +157,14 @@ async function step(name, action) {
     const result = await action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
     if (why) { stop(); project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
     const what = changes(JSON.parse(was), project);
-    if (what) { steps.push({ name, at: what.at, about: aboutStep(JSON.parse(was), what.ids), was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (!document.activeElement.matches("textarea, input")) selected = null; refresh(); }
+    if (what) { const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: aboutStep(JSON.parse(was), what.ids, about), was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (!document.activeElement.matches("textarea, input")) selected = null; refresh(); }
     return result;
   } finally { byAI--; }
 }
 // Which item a step was about, and by how much the video got shorter or longer.
-function aboutStep(was, ids) {
+function aboutStep(was, ids, kinds) {
   const item = ids.length === 1 && find(ids[0])?.item, by = total(project) - total(was);
-  return [item && (item.text || media.get(item.media)?.name), was.ratio !== project.ratio && project.ratio, Math.abs(by) >= 0.05 && `${by > 0 ? "+" : "−"}${Math.abs(by).toFixed(1)} ${t("seconds")}`].filter(Boolean).join(" · ");
+  return [item && (item.text || media.get(item.media)?.name), item && kinds.includes("speed") && `${Math.round(item.speed * 100) / 100}×`, item && kinds.includes("loudness") && `${Math.round(item.volume * 100)}%`, was.ratio !== project.ratio && project.ratio, Math.abs(by) >= 0.05 && `${by > 0 ? "+" : "−"}${Math.abs(by).toFixed(1)} ${t("seconds")}`].filter(Boolean).join(" · ");
 }
 function seen() { steps.length = 0; unfolded.clear(); fresh.clear(); refresh(); }
 function takeBack(from) { const { was } = steps[from]; change(() => { project = JSON.parse(was); }); steps.length = from; if (!from) fresh.clear(); refresh(); }

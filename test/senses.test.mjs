@@ -11,6 +11,14 @@ test("the beat is found at several speeds, and none where there is none", () => 
   for (const [bpm, long] of [[120, 30], [97, 60], [140, 40], [75, 40]]) { const found = findBeats(clicks(bpm, long), RATE); near(found.bpm, bpm, 1); for (const k of [0, 5, found.beats.length - 3]) { const off = ((found.beats[k] - 0.3) * bpm) / 60; near(off, Math.round(off), 0.08); } }
   assert.equal(findBeats(new Float32Array(20 * RATE), RATE), null); assert.equal(findBeats(new Float32Array(20 * RATE).map(() => noise() * 0.2), RATE), null); assert.equal(findBeats(new Float32Array(20 * RATE).map((_, i) => Math.sin(i / 8) * 0.3), RATE), null);
 });
+test("the beat of people who play faster and slower", () => {
+  for (const [usual, swing] of [[0.72, 0.09], [0.72, 0.03], [0.5, 0.05]]) {
+    const long = 60, sound = new Float32Array(long * RATE), hits = []; for (let at = 0.4; at < long - 0.5; at += usual + swing * Math.sin(at / 5)) hits.push(at);
+    for (const at of hits) for (let k = 0; k < 0.3 * RATE; k++) sound[Math.round(at * RATE) + k] += Math.sin(k * 0.12) * Math.exp((-9 * k) / RATE) * 0.5;
+    const found = findBeats(sound, RATE), off = hits.map((h) => Math.min(...found.beats.map((b) => Math.abs(b - h))));
+    assert.equal(found.changing, true); near(found.bpm, 60 / usual, 5); assert.ok(off.filter((v) => v < 0.05).length > hits.length * 0.95, off.map((v) => v.toFixed(2)).join(" "));
+  }
+});
 test("another speed keeps the pitch and the loudness", () => {
   for (const speed of [0.5, 0.8, 1.25, 2, 3.5]) {
     const long = 2, input = new Float32Array(Math.ceil(long * speed * RATE) + 3000).map((_, i) => 0.4 * Math.sin((2 * Math.PI * 300 * i) / RATE)), [out] = stretch([input], speed, long * RATE, RATE); assert.equal(out.length, long * RATE);

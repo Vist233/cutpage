@@ -4,7 +4,13 @@ const STEPS = {
   add_text: ["Text", "加文字"], add_subtitles: ["Subtitles", "加字幕"], subtitles_from_speech: ["Subtitles from speech", "按说话内容加字幕"], lower_music_under_speech: ["Music softer under speech", "说话时音乐变小"], show_closer: ["Moved in closer", "推近画面"], set_shape: ["Shape", "画面比例"], note_done: ["Did what your note asks", "按你的留言改好了"], undo: ["Went back", "撤销或重做"],
   get_project: ["Read the edit", "看剪辑"], look: ["Looked", "看画面"], listen: ["Listened", "听声音"], transcribe: ["Read what is said", "听写"], find_scenes: ["Looked for scenes", "找镜头"], find_beats: ["Looked for the beat", "找节拍"], check: ["Checked", "检查"], go_to: ["Went there", "跳转"], play: ["Played", "播放"], export: ["Exported", "导出"],
 };
-export const stepName = (name) => STEPS[name]?.[language === "zh" ? 1 : 0] || name.replaceAll("_", " ");
+const KINDS = { speed: ["Speed", "变速"], framed: ["Framing", "构图"], loudness: ["Loudness", "音量"], length: ["Length", "长短"], colours: ["Colours", "颜色"], words: ["Words", "改字"], place: ["Moved", "移动"], faded: ["Fades", "淡入淡出"], hidden: ["Hidden area", "遮挡"] };
+// "change:speed+framed" is a step of the tool change that is named after what it changed.
+export const stepName = (name) => {
+  const zh = language === "zh" ? 1 : 0, [tool, kinds] = name.split(":");
+  if (kinds) return kinds.split("+").map((k, i) => (i && !zh ? KINDS[k][0].toLowerCase() : KINDS[k][zh])).join(zh ? "、" : ", ");
+  return STEPS[tool]?.[zh] || tool.replaceAll("_", " ");
+};
 const words = {
   places: ["places", "处"], looking: ["Looking through", "正在看"],
   idea: ["You make the big decisions.|Your AI does the fine work.", "大处你定，|细处交给 AI。"], startFolder: ["Open a folder, edit with your AI", "打开文件夹，和 AI 一起剪"], startAlone: ["Add a video, edit alone", "添加视频，自己剪"], sample: ["No video at hand? Try one from the Moon, 1971", "手边没有视频？用 1971 年月球上的这段试试"], sampleComes: ["Getting the video…", "正在取视频…"], sampleFailed: ["The video could not be fetched. Drop one of your own.", "没有取到视频，请拖一个自己的进来。"],

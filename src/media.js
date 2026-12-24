@@ -1,6 +1,6 @@
 // Opening files and reading pictures and sound from them.
 import { stretch } from "./senses.js";
-import { Input, ALL_FORMATS, BlobSource, CanvasSink, AudioBufferSink } from "mediabunny";
+import { Input, ALL_FORMATS, BlobSource, CanvasSink, VideoSampleSink, AudioBufferSink } from "mediabunny";
 import { newId, lengthOf, strength, fadesOf, loudnessAt } from "./project.js";
 
 export const LEVEL_RATE = 50; // loudness values per second
@@ -50,14 +50,27 @@ export async function picturesOfFile(media, times, tall) {
   return out;
 }
 // The seconds at which the whole picture changes from one frame to the next, and stays changed: a flash is no new scene. Every frame is decoded once.
-const OTHER = 0.11, STAYS = 0.2;
+const OTHER = 0.11, STAYS = 0.2, ACROSS = 32, DOWN = 18;
 export async function scenesOf(media, progress) {
-  const sink = new CanvasSink(media.video, { width: 32, height: 18, fit: "fill", poolSize: 2 }), found = [];
-  const dots = (canvas) => { const { data } = canvas.getContext("2d").getImageData(0, 0, 32, 18), out = new Float32Array(32 * 18 * 3); for (let i = 0, k = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) out[k++] = data[i + c] / 255; return out; };
+  const sink = new VideoSampleSink(media.video), found = [], small = new OffscreenCanvas(ACROSS, DOWN).getContext("2d", { willReadFrequently: true }); let bytes = null;
+  // Reading the pixels where they are is six times as fast as drawing each frame small. 16 points of each field are enough. Brightness counts most, as for the eye.
+  const dots = async (frame) => {
+    const out = new Float32Array(ACROSS * DOWN * 3), { format } = frame;
+    if (format !== "I420" && format !== "NV12") { frame.draw(small, 0, 0, ACROSS, DOWN); const { data } = small.getImageData(0, 0, ACROSS, DOWN); for (let i = 0, k = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) out[k++] = data[i + c] / 255; return out; }
+    const need = frame.allocationSize(); if (bytes?.length !== need) bytes = new Uint8Array(need);
+    const planes = await frame.copyTo(bytes), w = frame.codedWidth, h = frame.codedHeight, mean = (plane, wide, high, step, shift, x, y) => { let s = 0; for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) s += bytes[plane.offset + Math.floor(((y + (a + 0.5) / 4) * high) / DOWN) * plane.stride + Math.floor(((x + (b + 0.5) / 4) * wide) / ACROSS) * step + shift]; return s / 4080; };
+    const half = [w >> 1, h >> 1], [Y, U, V] = planes; let k = 0;
+    for (let y = 0; y < DOWN; y++) for (let x = 0; x < ACROSS; x++) {
+      const l = mean(Y, w, h, 1, 0, x, y), u = (format === "NV12" ? mean(U, ...half, 2, 0, x, y) : mean(U, ...half, 1, 0, x, y)) - 0.5, v = (format === "NV12" ? mean(U, ...half, 2, 1, x, y) : mean(V, ...half, 1, 0, x, y)) - 0.5;
+      out[k++] = l + 1.5 * v; out[k++] = l - 0.2 * u - 0.5 * v; out[k++] = l + 1.8 * u;
+    }
+    return out;
+  };
   const apart = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
   let last = null, maybe = null, told = performance.now();
-  for await (const { canvas, timestamp } of sink.canvases()) {
-    const now = dots(canvas), at = timestamp - media.base, by = last ? apart(last, now) : 0;
+  for await (const frame of sink.samples()) {
+    const at = frame.timestamp - media.base; let now; try { now = await dots(frame); } finally { frame.close(); }
+    const by = last ? apart(last, now) : 0;
     if (maybe && at - maybe.at >= STAYS) { if (apart(maybe.before, now) > OTHER * 0.7) found.push(maybe.at); maybe = null; }
     if (by > OTHER && !(maybe && maybe.by >= by)) maybe = { at, by, before: maybe?.before ?? last };
     last = now;

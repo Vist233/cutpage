@@ -3,7 +3,7 @@
 # cutpage
 
 **You make the big decisions, your AI does the fine work. A video editor in one HTML file.**<br>
-No install. No account. No upload. No watermark. 760 KB.
+No install. No account. No upload. No watermark. 770 KB.
 
 English | [简体中文](README.zh-CN.md)
 

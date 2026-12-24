@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { broken, widen, changes } from "../src/rules.js";
+import { broken, widen, changes, kinds } from "../src/rules.js";
 import { writeEdit, readEdit } from "../src/edit-file.js";
 import { textFaults, hardCuts } from "../src/check.js";
 import { emptyProject, cutRanges, split, LOOK } from "../src/project.js";
@@ -47,4 +47,9 @@ test("cuts in the middle of a sound", () => {
   const levels = new Float32Array(1001).map((_, i) => (i / 50 >= 4 && i / 50 < 6 ? 0.2 : 0.0001)), media = new Map([["a.mp4", { levels, duration: 20 }]]), cuts = (...clips) => hardCuts(edit({ clips }), media).map((c) => `${c.at} ${c.side}`);
   for (let i = 0; i < 100; i++) levels[600 + i] = 0.2;
   assert.deepEqual(cuts(clip("a", 0, 5), clip("b", 8, 11)), ["5 end"]); assert.deepEqual(cuts(clip("a", 5, 8)), ["0 start"]); assert.deepEqual(cuts(clip("a", 0, 5), clip("b", 5, 8)), [], "a split without a gap"); assert.deepEqual(cuts(clip("a", 0, 5, { fadeOut: 0.5 })), []); assert.deepEqual(cuts(clip("a", 0, 5, { volume: 0 })), []);
+});
+test("a step is named after what it changed", () => {
+  const p = edit({ clips: [clip("a", 0, 5)], music: [song("m", 2, 10)] }), named = (act) => { const c = structuredClone(p); act(c); return kinds(p, c, changes(p, c).ids); };
+  assert.deepEqual(named((c) => { c.clips[0].speed = 2; }), ["speed"]); assert.deepEqual(named((c) => { Object.assign(c.clips[0], { x: 0.2, fit: "cover" }); }), ["framed"]); assert.deepEqual(named((c) => { Object.assign(c.clips[0], { end: 4, volume: 0 }); }), ["loudness", "length"]);
+  assert.deepEqual(named((c) => { c.music[0].curve = [[0, 0.2]]; }), ["loudness"]); assert.deepEqual(named((c) => { c.clips[0].hide = [{ x: 0, y: 0, w: 1, h: 1 }]; }), ["hidden"]);
 });
