@@ -1,6 +1,7 @@
 // Opening files and reading pictures and sound from them.
+import { stretch } from "./senses.js";
 import { Input, ALL_FORMATS, BlobSource, CanvasSink, AudioBufferSink } from "mediabunny";
-import { newId, lengthOf, strength, fadesOf } from "./project.js";
+import { newId, lengthOf, strength, fadesOf, loudnessAt } from "./project.js";
 
 export const LEVEL_RATE = 50; // loudness values per second
 const IMAGE_LENGTH = 4, IMAGE_LONGEST = 3600, BLOCK = 1; // seconds
@@ -38,6 +39,26 @@ export async function loadThumbs(media, changed) {
     i++;
   }
   changed();
+}
+
+// Pictures of the file itself, `tall` pixels high.
+export async function picturesOfFile(media, times, tall) {
+  const high = Math.min(tall, media.height), size = { width: Math.max(2, Math.round((high * media.width) / media.height)), height: Math.max(2, high) }, take = (source) => { const c = new OffscreenCanvas(size.width, size.height); c.getContext("2d").drawImage(source, 0, 0, size.width, size.height); return c; };
+  if (media.picture) return times.map(() => take(media.picture));
+  const out = [], sink = new CanvasSink(media.video, { ...size, fit: "fill", poolSize: 2 });
+  for await (const frame of sink.canvasesAtTimestamps(times.map((t) => Math.min(t, media.duration - 0.001) + media.base))) out.push(take(frame?.canvas ?? new OffscreenCanvas(1, 1)));
+  return out;
+}
+// The seconds at which the whole picture changes from one frame to the next. Looked for in steps, then frame by frame.
+const LOOK_STEP = 0.5, OTHER = 0.11;
+export async function scenesOf(media) {
+  const sink = new CanvasSink(media.video, { width: 32, height: 18, fit: "fill", poolSize: 2 }), found = [];
+  const dots = (canvas) => { const { data } = canvas.getContext("2d").getImageData(0, 0, 32, 18), out = new Float32Array(32 * 18 * 3); for (let i = 0, k = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) out[k++] = data[i + c] / 255; return out; };
+  const apart = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+  const times = Array.from({ length: Math.ceil(media.duration / LOOK_STEP) + 1 }, (_, i) => Math.min(i * LOOK_STEP, media.duration - 0.001)); let old = null, i = 0; const near = [];
+  for await (const frame of sink.canvasesAtTimestamps(times.map((t) => t + media.base))) { if (frame) { const now = dots(frame.canvas); if (old && apart(old, now) > OTHER * 0.7) near.push([times[i - 1], times[i]]); old = now; } i++; }
+  for (const [from, to] of near) { let last = null, most = 0, at = 0; for await (const { canvas, timestamp } of sink.canvases(from + media.base, to + media.base + 0.05)) { const now = dots(canvas), by = last ? apart(last, now) : 0; if (by > most) { most = by; at = timestamp - media.base; } last = now; } if (most > OTHER && !(at - found.at(-1) < 0.1)) found.push(at); }
+  return found;
 }
 
 // Loudness over the whole file: for the drawing of the sound and for finding pauses.
@@ -98,6 +119,22 @@ async function* blocks(sink, from, to) {
   if (parts.length) yield join();
 }
 
+// Sound with another speed keeps its pitch. It is made in parts that always begin at the same places, so that preview and export sound the same; neighbours overlap a little.
+const PART = 4, LAP = 0.03;
+async function placeStretched(context, output, { media, at, start, end, speed }, first, stop, when, wait) {
+  const rate = context.sampleRate, long = (end - start) / speed;
+  for (let part = Math.floor((first - at) / PART); at + part * PART < stop; part++) {
+    const begins = Math.max(0, part * PART - (part ? LAP : 0)), ends = Math.min(long, (part + 1) * PART), length = Math.ceil((ends - begins) * rate), margin = 0.06, from = Math.max(0, start + begins * speed - margin), to = Math.min(media.duration, start + ends * speed + margin);
+    if (await wait?.(when(Math.max(first, at + begins))) === false) return;
+    const need = Math.ceil((to - from) * rate), plain = new OfflineAudioContext(2, Math.max(1, need), rate);
+    for await (const { buffer, time } of blocks(new AudioBufferSink(media.audio), from + media.base, to + media.base)) { const node = new AudioBufferSourceNode(plain, { buffer }), late = time - media.base - from; node.connect(plain.destination); node.start(Math.max(0, late), Math.max(0, -late)); }
+    const sound = await plain.startRendering(), skip = Math.round((start + begins * speed - from) * rate), channels = stretch([0, 1].map((c) => sound.getChannelData(c).subarray(skip)), speed, length, rate), made = new AudioBuffer({ numberOfChannels: 2, length, sampleRate: rate }), lap = Math.round(LAP * rate);
+    channels.forEach((c, i) => { if (part) for (let k = 0; k < lap && k < length; k++) c[k] *= k / lap; if (ends < long) for (let k = 0; k < lap && k < length; k++) c[length - 1 - k] *= k / lap; made.copyToChannel(c, i); });
+    const offset = Math.max(0, first - at - begins), node = new AudioBufferSourceNode(context, { buffer: made }); node.connect(output);
+    if (made.duration > offset) node.start(Math.max(0, when(at + begins + offset)), offset, Math.max(0, stop - at - begins - offset));
+  }
+}
+
 // Places the sound of one piece of the timeline on an audio context.
 // piece = { media, at, start, end, speed, volume, fadeIn, fadeOut }; timeline second `from` sounds at context time `zero`; nothing after `until` is needed.
 const FADE = 0.004; // seconds; hides the click of a hard cut
@@ -106,10 +143,11 @@ export async function placeSound(context, output, piece, from, until, zero, wait
   if (stop <= from || at >= until || !media.audio || volume === 0) return;
   const first = Math.max(at, from), when = (t) => zero + t - from, gain = new GainNode(context, { gain: 0 });
   gain.connect(output);
-  const loud = (t) => volume * strength(piece, at, t, FADE), [rise, fall] = fadesOf(piece, FADE), ends = at + lengthOf(piece);
+  const loud = (t) => volume * strength(piece, at, t, FADE) * loudnessAt(piece.curve, start + (t - at) * speed), [rise, fall] = fadesOf(piece, FADE), ends = at + lengthOf(piece);
   gain.gain.setValueAtTime(loud(first), when(first));
-  for (const t of [at + rise, ends - fall, stop]) if (t > first && t <= stop) gain.gain.linearRampToValueAtTime(loud(t), when(t));
+  for (const t of [at + rise, ends - fall, ...(piece.curve || []).map(([s]) => at + (s - start) / speed), stop].sort((a, b) => a - b)) if (t > first && t <= stop) gain.gain.linearRampToValueAtTime(loud(t), when(t));
   const source = (t) => start + (t - at) * speed;
+  if (speed !== 1) return placeStretched(context, gain, piece, first, stop, when, wait);
   for await (const { buffer, time } of blocks(new AudioBufferSink(media.audio), source(first) + media.base, source(stop) + media.base)) {
     const begins = time - media.base, offset = Math.max(0, source(first) - begins), length = Math.min(buffer.duration, source(stop) - begins) - offset;
     if (length <= 0) continue;

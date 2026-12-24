@@ -1,6 +1,7 @@
 // Working with the page: keeping the edit, recording, keys, many cuts, things that go wrong.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { visit, newContext, add, start, seek, length, exported, color, near, slide, loudness, boxOf } from "./harness.mjs";
 
 const settled = (page) => page.waitForTimeout(1500), items = (page, lane) => page.locator(`#${lane} .item`).count();
@@ -85,4 +86,16 @@ const counter = (r) => process.env.ADDRESS && /(^|\.)cloudflareinsights\.com$|^c
 test("nothing is sent anywhere", async () => {
   const { page, context } = await visit(await newContext()), sent = []; context.on("request", (r) => { if (/^(https?|wss?):/.test(r.url()) && !counter(r)) sent.push(r.url()); });
   await add(page, "rgb.$"); await slide(page, "Volume", 0.5); await exported(page, "private"); assert.deepEqual(sent, []);
+});
+
+test("the picture stays inside its area in every shape and window", async () => {
+  const { page } = await start("rgb.$"); await page.evaluate(() => window.cutpage.watch(false));
+  for (const size of [{ width: 1352, height: 753 }, { width: 1000, height: 560 }, { width: 1900, height: 1000 }]) for (const ratio of ["16:9", "9:16", "1:1", "4:5"]) {
+    await page.setViewportSize(size); await page.evaluate((r) => window.cutpage.run("set_shape", { ratio: r }), ratio); const c = await boxOf(page, "#preview"), s = await boxOf(page, "#stage"), what = `${size.width} ${ratio}`;
+    assert.ok(c.y >= s.y && c.y + c.height <= s.y + s.height + 0.5 && c.x >= s.x && c.x + c.width <= s.x + s.width + 0.5, `${what}: ${JSON.stringify([c, s])}`); const [w, h] = ratio.split(":"); near(c.width / c.height, w / h, 0.02);
+  }
+});
+test("every step of an AI has a name for the person, in both languages", async () => {
+  const { page } = await start("rgb.$"), names = await page.evaluate(() => window.cutpage.tools.map((x) => x.name)), text = readFileSync("src/text.js", "utf8"), agent = readFileSync("src/agent.js", "utf8");
+  for (const name of names) if (name !== "export" && !agent.includes(`name: "${name}", read: true`)) assert.match(text, new RegExp(`\\b${name}: \\["[^"]+", "[^"]+"\\]`), name);
 });

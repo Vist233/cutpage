@@ -1,0 +1,124 @@
+// A real folder on the disk, opened in a real Chrome through its own question for permission. The "AI" here is a program that knows nothing but files.
+// Needs Linux with a (virtual) screen, a window manager and xdotool: xvfb-run -a sh -c 'openbox & node --test test/folder.mjs'
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, copyFileSync, readdirSync, renameSync, appendFileSync } from "node:fs";
+import { execFileSync, execFile } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium } from "playwright";
+import { color, loudness, near } from "./harness.mjs";
+
+let source, browser; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+before(async () => {
+  source = mkdtempSync(join(tmpdir(), "cutpage-source-")); const make = (...a) => execFileSync("ffmpeg", ["-v", "error", "-y", ...a]);
+  make("-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "color=lime:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "color=blue:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=440:d=6", "-filter_complex", "[0][1][2]concat=n=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", join(source, "rgb.mp4"));
+  make("-f", "lavfi", "-i", "sine=880:d=20", join(source, "song.mp3")); make("-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(source, "black.mp4"));
+  browser = await chromium.launch({ channel: "chrome", headless: false, args: ["--no-sandbox"], ignoreDefaultArgs: ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"] });
+});
+after(async () => { await browser?.close(); rmSync(source, { recursive: true, force: true }); });
+
+function newFolder(t, ...names) { const place = mkdtempSync(join(tmpdir(), "my video-")); for (const n of names) copyFileSync(join(source, n), join(place, n)); t.after(() => rmSync(place, { recursive: true, force: true })); return place; }
+async function allow(page) { for (let i = 0; i < 6; i++) { await wait(700); if (await page.locator("#folder").isDisabled()) return; execFileSync("xdotool", ["key", "--delay", "150", "Tab", "Return"]); } await page.waitForFunction(() => document.querySelector("#folder").disabled, null, { timeout: 10_000 }); }
+async function visit(t) {
+  const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 780 }, acceptDownloads: true }), page = await context.newPage(), errors = []; t.after(() => context.close());
+  page.on("pageerror", (e) => errors.push(String(e))); page.on("console", (m) => { if (["warning", "error"].includes(m.type()) && !m.text().includes("willReadFrequently")) errors.push(m.text()); });
+  await page.goto(pathToFileURL("cutpage.html").href); return { page, errors, context };
+}
+async function drop(page, place) { const cdp = await page.context().newCDPSession(page), data = { items: [], files: [place], dragOperationsMask: 1 }; for (const type of ["dragEnter", "dragOver", "drop"]) await cdp.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data }); }
+async function open(t, place) { const v = await visit(t); await drop(v.page, place); await allow(v.page); await v.page.evaluate(() => cutpage.watch(false)); await until(() => existsSync(join(place, "cutpage.json"))); return { ...v, place, ...hands(place) }; }
+async function until(what, ms = 8000) { const end = Date.now() + ms; let last; while (Date.now() < end) { try { if (last = await what()) return last; } catch (e) { last = e; } await wait(50); } assert.fail(`it did not happen: ${what} ${last}`); }
+// What an agent can do with files alone.
+function hands(place) {
+  const at = (...n) => join(place, ...n), edit = () => JSON.parse(readFileSync(at("cutpage.json"), "utf8"));
+  const send = async (...steps) => { writeFileSync(at("cutpage-ai", "do.json"), JSON.stringify({ steps: steps.map(([tool, input]) => ({ tool, input })) })); await until(() => !existsSync(at("cutpage-ai", "do.json")), 40_000); return JSON.parse(readFileSync(at("cutpage-ai", "done.json"), "utf8")); };
+  const problem = () => existsSync(at("cutpage-ai", "problem.txt")) && readFileSync(at("cutpage-ai", "problem.txt"), "utf8");
+  return { at, edit, send, problem, change: (act) => { const e = edit(); act(e); writeFileSync(at("cutpage.json"), JSON.stringify(e)); } };
+}
+const seconds = async (page) => { const [m, s] = (await page.locator("#time").innerText()).split("/ ")[1].split(":"); return Number(m) * 60 + Number(s); };
+const lasts = (page, s) => until(async () => Math.abs(await seconds(page) - s) < 0.06);
+
+test("an AI with nothing but files looks, cuts, writes and exports; the person sees each step", async (t) => {
+  const { page, errors, send, edit, at } = await open(t, newFolder(t, "rgb.mp4", "song.mp3")); assert.equal(await page.locator(".file").count(), 2); assert.match(readFileSync(at("cutpage-ai", "HOW.md"), "utf8"), /do\.json[\s\S]*## cut_out/);
+  const one = await send(["get_project"], ["add", { file: "rgb.mp4", track: "clips" }], ["look", { count: 6 }]); assert.deepEqual(one.answers[0].files.map((f) => f.name), ["rgb.mp4", "song.mp3"]); assert.equal(one.answers[2].picture, "cutpage-ai/look-1.jpg");
+  const [w] = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", at(one.answers[2].picture)]).toString().split("\n"); assert.ok(Number(w) > 600);
+  assert.equal(edit().clips.length, 1); await lasts(page, 6);
+  const two = await send(["cut_out", { ranges: [[1, 3]] }], ["add_text", { text: "Hi", at: 0, length: 1 }], ["add", { file: "song.mp3", track: "music", end: 4 }], ["export", { height: 720 }]); assert.deepEqual(two.answers.map((a) => a.error), [undefined, undefined, undefined, undefined]); assert.equal(two.answers[3].name, "finished/rgb-cut.mp4");
+  const video = at("finished", "rgb-cut.mp4"); near(Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", video])), 4, 0.1); assert.deepEqual([0.5, 1.5, 3].map((s) => color(video, s, "iw/2", "20")), ["red", "green", "blue"]); assert.ok(loudness(video, 1, 1).level > 0.02);
+  await page.locator("dialog button", { hasText: "Close" }).click(); await page.locator("#scroll").click({ position: { x: 5, y: 8 } });
+  const steps = await page.locator("#steps li button:first-child").allInnerTexts(); assert.equal(steps.length, 4, steps.join()); assert.match(steps.at(-1), /0:00\.0\s+Added\s+rgb\.mp4 · \+6\.0 s/); assert.match(steps[2], /0:01\.0\s+Cut out\s+.*−2\.0 s/); assert.deepEqual(errors, []);
+});
+test("a change of the file is seen at once, and the person's changes come back into the file", async (t) => {
+  const { page, errors, change, edit, send, problem } = await open(t, newFolder(t, "rgb.mp4")); await page.locator(".file").click(); await until(() => edit().clips.length === 1); const rev = edit().rev;
+  const began = Date.now(); change((e) => { e.clips[0].end = 4; e.texts.push({ text: "New", at: 1, length: 2 }); }); await lasts(page, 4); assert.ok(Date.now() - began < 2500, `${Date.now() - began} ms`); assert.equal(await page.locator("#texts .item").innerText(), "New"); assert.ok(await page.locator("#clips .item.fresh").count());
+  await until(() => edit().texts[0].id); assert.equal(edit().rev, rev + 1, "ids were filled in"); change((e) => { e.clips[0].end = 3; }); await lasts(page, 3); assert.equal(edit().rev, rev + 1, "a whole file stays as its writer left it"); change((e) => { e.clips[0].end = 2; }); await lasts(page, 2);
+  await page.click("#undo"); await page.click("#undo"); await until(() => edit().clips[0].end === 4); await page.click("#redo"); await until(() => edit().clips[0].end === 3);
+  assert.equal((await send(["undo"])).answers[0].length, 4); assert.equal(problem(), false); assert.deepEqual(errors, []);
+});
+test("what the person decides holds against tools and against the file", async (t) => {
+  const { page, send, edit, change, problem } = await open(t, newFolder(t, "rgb.mp4", "song.mp3")); await send(["add", { file: "rgb.mp4", track: "clips" }], ["add", { file: "song.mp3", track: "music", at: 1, end: 3 }]); const { id } = edit().music[0], clip = edit().clips[0].id;
+  await page.locator("#music .item").click(); await page.locator("#side button", { hasText: "Only between" }).click(); await page.locator("#side").getByLabel("To second").fill("5"); await page.locator("#side").getByLabel("To second").blur(); await page.locator("#side").getByLabel("Note for the AI").fill("softer"); await until(() => edit().music[0].note === "softer"); assert.deepEqual(edit().music[0].between, [1, 5]);
+  assert.match((await send(["change", { id, at: 3 }])).answers[0].error, /between 1 and 5/); assert.match((await send(["remove", { ids: [id] }])).answers[0].error, /cannot be removed/); assert.equal(await page.locator("#music .item").count(), 1);
+  const good = await send(["change", { id, at: 2, volume: 0.2 }], ["note_done", { id }], ["get_project"]); assert.equal(good.answers[0].error, undefined); assert.equal(good.answers[2].music[0].note, undefined); assert.deepEqual(good.answers[2].music[0].between, [1, 5]);
+  change((e) => { e.music[0].at = 0; }); assert.match(await until(problem), /between 1 and 5/); await until(() => edit().music[0].at === 2);
+  await page.locator("#clips .item").click(); await page.locator("#side button", { hasText: "No sound" }).click(); await page.locator("#side button", { hasText: "Leave as it is" }).click(); await until(() => edit().clips[0].keep && edit().clips[0].silent);
+  for (const step of [["change", { id: clip, volume: 1 }], ["cut_out", { ranges: [[1, 2]] }], ["split", { time: 2 }]]) assert.match((await send(step)).answers[0].error, /stay as it is|switched off/, step[0]); assert.equal(await seconds(page), 6);
+  change((e) => { e.texts.push({ text: "ok", at: 0, length: 1 }); }); await until(() => !problem() && edit().texts[0]?.id);
+});
+test("old, broken and half-written files do no harm", async (t) => {
+  const { page, edit, at, problem, change, send } = await open(t, newFolder(t, "rgb.mp4")); await send(["add", { file: "rgb.mp4", track: "clips" }]); const old = readFileSync(at("cutpage.json"), "utf8");
+  await page.locator("#clips .item").click(); await page.locator("#side button", { hasText: "No sound" }).click(); await until(() => edit().clips[0].silent); writeFileSync(at("cutpage.json"), old.replace('"end":6', '"end":2')); assert.match(await until(problem), /since you read it/); await until(() => edit().clips[0].silent); assert.equal(await seconds(page), 6); assert.match(readFileSync(at("cutpage-ai", "refused.json"), "utf8"), /"end":2/);
+  const now = readFileSync(at("cutpage.json"), "utf8").replace(/"end":6/, '"end":3'); writeFileSync(at("cutpage.json"), now.slice(0, 60)); await wait(500); assert.equal(await seconds(page), 6); writeFileSync(at("cutpage.json"), now); await lasts(page, 3); await until(() => !problem());
+  writeFileSync(at("cutpage.json"), "{ nonsense"); assert.match(await until(problem), /not JSON/); await until(() => edit().clips[0].end === 3); change((e) => { e.clips[0].file = "gone.mp4"; }); await until(() => /no file "gone\.mp4"/.test(problem()));
+  writeFileSync(at("cutpage-ai", "do.json"), "[1]"); await until(() => !existsSync(at("cutpage-ai", "do.json"))); assert.match(readFileSync(at("cutpage-ai", "done.json"), "utf8"), /must look like/); const stopped = await send(["get_project"], ["fly"], ["undo"]); assert.equal(stopped.notDone, 1); assert.match(stopped.answers[1].error, /no tool "fly"/); assert.equal(await seconds(page), 3);
+});
+test("new videos in the folder appear when they are whole; dropped ones are copied in", async (t) => {
+  const { page, at, errors } = await open(t, newFolder(t)); assert.equal(await page.locator("#empty h1").innerText(), "Put videos into the folder, or drop them here"); const all = readFileSync(join(source, "rgb.mp4")); writeFileSync(at("slow.mp4"), all.subarray(0, 2000)); for (let i = 1; i < 12; i++) { await wait(300); appendFileSync(at("slow.mp4"), all.subarray(2000 * i, 2000 * (i + 1))); } appendFileSync(at("slow.mp4"), all.subarray(24000)); await page.locator(".file", { hasText: "slow.mp4" }).waitFor(); assert.match(await page.locator(".file").innerText(), /0:06/);
+  await page.setInputFiles("#file", join(source, "song.mp3")); await until(() => existsSync(at("song.mp3"))); await page.locator("#music .item").waitFor(); assert.deepEqual(readFileSync(at("song.mp3")), readFileSync(join(source, "song.mp3"))); await page.setInputFiles("#file", join(source, "song.mp3")); await until(async () => (await page.locator("#music .item").count()) === 2); assert.equal(readdirSync(at(".")).filter((n) => /song/.test(n)).length, 1, "the same file is not copied twice"); assert.deepEqual(errors, []);
+});
+test("the check finds a black end, missing sound and a text too fast", async (t) => {
+  const { send } = await open(t, newFolder(t, "rgb.mp4", "black.mp4")); await send(["add", { file: "rgb.mp4", track: "clips", end: 4 }]); const fine = (await send(["check"])).answers[0]; assert.deepEqual(fine.blackPicturesAt, []); assert.equal(fine.cutsInTheMiddleOfSound.length, 1); assert.deepEqual(fine.silentForTwoSecondsOrMore, []);
+  await send(["add", { file: "black.mp4", track: "clips" }], ["add_text", { text: "A very long sentence that nobody can read in this time", at: 0, length: 0.5 }]); const bad = (await send(["check"])).answers[0]; assert.equal(bad.length, 7); assert.ok(bad.blackPicturesAt.length >= 2 && bad.blackPicturesAt.every((s) => s > 4)); near(bad.silentForTwoSecondsOrMore[0][0], 4, 0.15); assert.match(bad.texts[0].what, /too fast/);
+});
+test("the person takes back what the AI did, one step or all", async (t) => {
+  const { page, send, edit } = await open(t, newFolder(t, "rgb.mp4")); await page.locator(".file").click(); await until(() => edit().clips.length === 1); await send(["cut_out", { ranges: [[0, 1]] }], ["cut_out", { ranges: [[0, 1]] }], ["set_shape", { ratio: "1:1" }]); await lasts(page, 4); await page.locator("#scroll").click({ position: { x: 5, y: 8 } });
+  await page.locator("#steps li").nth(1).getByLabel("Take back from here").click(); await lasts(page, 5); await until(() => edit().ratio === "16:9"); await page.locator("#steps button", { hasText: "Take all back" }).click(); await lasts(page, 6); assert.equal(await page.locator("#steps").count(), 0); await page.click("#undo"); await lasts(page, 5);
+  await send(["cut_out", { ranges: [[0, 1]] }]); await page.locator("#steps button", { hasText: "Looks good" }).click(); assert.equal(await page.locator(".item.fresh").count(), 0); await lasts(page, 4);
+});
+test("fields written beside the tool's name are taken as its input", async (t) => {
+  const { place, page, edit } = await open(t, newFolder(t, "rgb.mp4")), letter = join(place, "cutpage-ai/do.json"); writeFileSync(letter, JSON.stringify({ steps: [{ tool: "add", file: "rgb.mp4", track: "clips", end: 4 }, { tool: "get_project" }] })); await until(() => !existsSync(letter)); await lasts(page, 4); assert.equal(edit().clips.length, 1);
+});
+test("opened again after a reload", async (t) => {
+  const { page, send, edit } = await open(t, newFolder(t, "rgb.mp4")); await send(["add", { file: "rgb.mp4", track: "clips", end: 5 }]); await page.reload(); await until(async () => (await page.locator("#folder").isDisabled()) || /^Go on with my video-/.test(await page.locator("#folder").innerText())); await wait(1500); if (await page.locator("#folder").isEnabled()) { await page.click("#folder"); await allow(page); } await lasts(page, 5); assert.equal(edit().clips.length, 1);
+ 
+});
+test("an edit that cannot be read is not overwritten", async (t) => {
+  const place = newFolder(t, "rgb.mp4"), text = '{"clips":[{"file":"lost.mp4","start":0,"end":1}]}'; writeFileSync(join(place, "cutpage.json"), text); const { page } = await visit(t); await drop(page, place); await wait(900); execFileSync("xdotool", ["key", "--delay", "150", "Tab", "Return"]); await page.locator("#message", { hasText: 'no file "lost.mp4"' }).waitFor(); await wait(1500); assert.equal(readFileSync(join(place, "cutpage.json"), "utf8"), text); assert.equal(await page.locator("#folder").isDisabled(), false);
+});
+
+// A real AI that has a shell in the folder, eyes for pictures, and HOW.md; nothing else. It runs only when asked for, on a machine that may be thrown away, because the model's commands are executed:
+// MODELS=particle-ai/particle-1:free TALK=english.m4a, a recording in which "open the settings" is said twice. SERVICE and PAUSE (ms between questions) choose another service. The free models need no key; what they look at goes to that service.
+for (const model of process.env.MODELS?.split(",") || []) test(`${model} cuts out a slip, with nothing but files`, { timeout: 780_000 }, async (t) => {
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30", "-i", process.env.TALK, "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", join(source, "talk.mp4")]);
+  const { place, edit, page, send } = await open(t, newFolder(t, "talk.mp4", "song.mp3"));
+  const tool = (name, description, key) => ({ type: "function", function: { name, description, parameters: { type: "object", properties: { [key]: { type: "string" } }, required: [key] } } });
+  const tools = [tool("shell", "Runs a shell command in the folder and returns what it prints.", "command"), tool("see", "Shows you a picture file of the folder.", "path")];
+  const messages = [{ role: "system", content: "You are an agent that works in a folder on the person's computer. Work until the task is done, then say so in one sentence." },
+    { role: "user", content: `Edit a video for me. My folder is open in the video editor cutpage. Read cutpage-ai/HOW.md first; it explains how you edit there. talk.mp4 is my talk. I said one sentence twice because of a slip: cut out the first, spoiled try and leave everything else. Then put song.mp3 under it, softer while I speak, not longer than the video, and add subtitles. Do not export.` }];
+  let steps = 0;
+  for (; steps < 40; steps++) {
+    if (steps) await wait(Number(process.env.PAUSE) || 0);
+    let said; for (let i = 0; !said; i++) { const r = await fetch(process.env.SERVICE || "https://api.kilo.ai/api/gateway/chat/completions", { method: "POST", signal: AbortSignal.timeout(120_000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, tools }) }).catch((e) => e), body = await r.json?.().catch(() => ({})); said = body?.choices?.[0]?.message; if (!said) { if (i === 4) throw new Error(`no answer: ${r.status || r.message} ${JSON.stringify(body)?.slice(0, 200)}`); await wait(4000 * (i + 1)); } }
+    messages.push({ role: "assistant", content: said.content || "", ...(said.tool_calls?.length ? { tool_calls: said.tool_calls } : {}) });
+    if (!said.tool_calls?.length) { console.log("says:", (said.content || "").replace(/\s+/g, " ").slice(0, 400)); break; }
+    const pictures = [];
+    for (const { id, function: f } of said.tool_calls) {
+      let out; try { const input = JSON.parse(f.arguments); if (f.name === "see") { pictures.push(`data:image/jpeg;base64,${readFileSync(join(place, input.path)).toString("base64")}`); out = "see the next message"; } else out = await new Promise((done) => execFile("sh", ["-c", input.command], { cwd: place, timeout: 150_000, maxBuffer: 1e8, env: { PATH: process.env.PATH, HOME: place } }, (e, a, b) => done(`${a}${b}${e ? `\n(exit ${e.code})` : ""}`))); } catch (e) { out = `error: ${e.message}`; }
+      console.log(`[${steps}] ${f.name} ${f.arguments.slice(0, 420)}\n      -> ${out.replace(/\s+/g, " ").slice(0, 260)}`); messages.push({ role: "tool", tool_call_id: id, content: out.slice(0, 40_000) });
+    }
+    if (pictures.length) messages.push({ role: "user", content: pictures.map((url) => ({ type: "image_url", image_url: { url } })) });
+  }
+  const p = edit(), said = (await send(["transcribe", { language: "english" }])).answers[0].sentences.map((s) => s[2]).join(" "); console.log(`${steps} rounds; now it says: ${said}`); console.log(JSON.stringify(p).slice(0, 1500));
+  assert.equal(said.match(/open the settings/gi)?.length, 1, "the slip is gone, the good try is there"); assert.match(said, /language/i); assert.ok(p.texts.length >= 1 && p.music.length === 1); assert.ok(p.music[0].curve?.length, "the music is lowered"); const long = await seconds(page); assert.ok(p.texts.every((x) => x.at + x.length <= long + 0.1)); assert.ok(p.music[0].at + p.music[0].end - p.music[0].start <= long + 0.3, "the music ends with the video");
+});

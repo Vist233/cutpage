@@ -1,5 +1,6 @@
 // The edit itself: plain data and functions without a page, so that they can be tested alone. All times are in seconds.
-// project = { ratio, clips: [{ id, media, start, end, speed, volume, fit, ...LOOK }], overlays: [a clip with at and size], texts: [{ id, at, length, text, x, y, size, color, style }], music: [{ id, media, at, start, end, volume, fadeIn, fadeOut }] }
+// project = { ratio, clips: [{ id, media, start, end, speed, volume, fit, ...LOOK }], overlays: [a clip with at and size], texts: [{ id, at, length, text, x, y, size, color, style }], music: [{ id, media, at, start, end, volume, fadeIn, fadeOut }], wish, notes: [{ id, at, text }] }.
+// A piece may also have: curve [[second of the file, part of the loudness]], and a clip: to { zoom, x, y } where it moves to, melt (seconds in which it appears over the clip before), hide [{ x, y, w, h }]. What the person decides about an item is described in rules.js.
 
 export const SHORTEST = 0.05;
 export const RATIOS = { "16:9": [16, 9], "9:16": [9, 16], "1:1": [1, 1], "4:5": [4, 5] };
@@ -8,7 +9,7 @@ export const LOOK = { fadeIn: 0, fadeOut: 0, zoom: 1, x: 0.5, y: 0.5, turn: 0, m
 export const LIMITS = { speed: [0.25, 4, 0.05], volume: [0, 2, 0.05], fadeIn: [0, 5, 0.1], fadeOut: [0, 5, 0.1], zoom: [1, 4, 0.05], x: [0, 1, 0.01], y: [0, 1, 0.01], size: [0.1, 1, 0.01], textSize: [0.03, 0.25, 0.005], bright: [0, 2, 0.05], contrast: [0, 2, 0.05], color: [0, 2, 0.05] };
 let last = 0;
 export const newId = () => `i${Date.now().toString(36)}${(last++).toString(36)}`;
-export const emptyProject = () => ({ ratio: "16:9", clips: [], overlays: [], texts: [], music: [] });
+export const emptyProject = () => ({ ratio: "16:9", wish: "", notes: [], clips: [], overlays: [], texts: [], music: [] });
 
 export const lengthOf = (clip) => (clip.end - clip.start) / (clip.speed || 1);
 
@@ -26,8 +27,10 @@ export const clipAt = (clips, time) => { const places = layout(clips); return pl
 // The pictures that are seen at `time`, from back to front: the clip, then what lies on top. `time` in the result is the second within the file.
 export function picturesAt(project, time) {
   const found = clipAt(project.clips, time), seen = found ? [{ item: found.clip, at: found.at, main: true }] : [];
+  const place = found && layout(project.clips), before = found?.clip.melt && time - found.at < found.clip.melt ? place[place.findIndex((p) => p.clip === found.clip) - 1] : null;
+  if (before) seen.unshift({ item: before.clip, at: before.at, main: true, under: true });
   for (const item of project.overlays) if (time >= item.at && time < item.at + lengthOf(item)) seen.push({ item, at: item.at, main: false });
-  return seen.map((p) => ({ ...p, time: p.item.start + Math.min(time - p.at, lengthOf(p.item)) * (p.item.speed || 1) }));
+  return seen.map((p) => ({ ...p, time: p.item.start + (p.under ? time - p.at : Math.min(time - p.at, lengthOf(p.item))) * (p.item.speed || 1) }));
 }
 // Seconds of fading in and out; both together never take longer than the piece.
 export function fadesOf(item, least = 0) {
@@ -39,9 +42,24 @@ export function strength(item, at, time, least) {
   return Math.max(0, Math.min(1, rise ? (time - at) / rise : 1, fall ? (end - time) / fall : 1));
 }
 
+// Where a clip is looked at after the part `done` (0 to 1) of its time.
+export function moved(item, done) {
+  if (!item.to) return item;
+  const t = Math.min(1, Math.max(0, done)), k = t * t * (3 - 2 * t), go = (key) => item[key] + ((item.to[key] ?? item[key]) - item[key]) * k;
+  return { ...item, zoom: go("zoom"), x: go("x"), y: go("y") };
+}
+export function loudnessAt(curve, second) {
+  if (!curve?.length) return 1;
+  const i = curve.findIndex(([t]) => t > second);
+  if (i === 0) return curve[0][1]; if (i < 0) return curve.at(-1)[1];
+  const [[a, v], [b, w]] = [curve[i - 1], curve[i]];
+  return v + ((w - v) * (second - a)) / (b - a);
+}
 function halve(item, middle) {
   if (middle - item.start < SHORTEST || item.end - middle < SHORTEST) return null;
   const right = { ...item, id: newId(), start: middle, fadeIn: 0 };
+  if (item.to) { const { zoom, x, y } = moved(item, (middle - item.start) / (item.end - item.start)); Object.assign(right, { zoom, x, y }); item.to = { zoom, x, y }; }
+  delete right.melt;
   item.end = middle; item.fadeOut = 0;
   return right;
 }
@@ -68,6 +86,7 @@ export function cutRanges(project, ranges) {
     const gone = new Set(layout(project.clips).filter((p) => p.at >= from - SHORTEST && p.at + p.length <= to + SHORTEST).map((p) => p.clip));
     project.clips = project.clips.filter((c) => !gone.has(c));
   }
+  for (const note of project.notes || []) note.at -= joined.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(note.at, to) - from), 0);
   return before - project.clips.reduce((sum, c) => sum + lengthOf(c), 0);
 }
 export function duplicate(project, track, id) {

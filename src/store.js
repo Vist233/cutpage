@@ -24,6 +24,8 @@ export async function openStore() {
     async load() { const work = database.transaction(["files", "project"]); const [project, files] = await Promise.all([done(work.objectStore("project").get("now")), done(work.objectStore("files").getAll())]); return project && { project: JSON.parse(project), files }; },
     saveFile: (id, file) => write("files", (s) => s.put({ id, name: file.name, type: file.type, file })),
     saveProject: (text) => write("project", (s) => s.put(text, "now")),
+    // The folder that was open last; it can be opened again after the person allows it. Without an argument it is read.
+    folder: (handle) => (handle === undefined ? done(database.transaction("project").objectStore("project").get("folder")) : write("project", (s) => (handle ? s.put(handle, "folder") : s.delete("folder")))),
     clear() { const work = database.transaction(["files", "project"], "readwrite"); work.objectStore("files").clear(); work.objectStore("project").clear(); return finished(work); },
   };
 }

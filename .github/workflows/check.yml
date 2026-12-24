@@ -25,6 +25,8 @@ jobs:
       - run: npm test
         env:
           BROWSER: ${{ matrix.browser }}
+      - if: matrix.browser == 'chrome'
+        run: sudo apt-get install -y xvfb openbox xdotool && npm run test:folder
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test

@@ -1,5 +1,5 @@
 // Draws one moment of the edit. The preview and the export use the same function, so they look the same.
-import { picturesAt, strength } from "./project.js";
+import { picturesAt, strength, lengthOf, moved } from "./project.js";
 
 // Draws a picture with its look (zoom, turn, mirror, colours) around the middle (x, y) of a box of w x h.
 function drawPicture(context, picture, look, x, y, w, h, cover) {
@@ -51,21 +51,42 @@ export function drawText(context, item, w, h) {
 }
 export const textsAt = (project, time) => project.texts.filter((x) => time >= x.at && time < x.at + x.length && x.text.trim());
 
+let layer, tinyArea;
+function drawMain(context, picture, item, w, h) {
+  if (item.fit === "blur") blurred(context, picture, item, w, h);
+  drawPicture(context, picture, item, item.x * w, item.y * h, w, h, item.fit === "cover");
+  for (const area of item.hide || []) hideArea(context, area, w, h);
+}
+// Makes an area unreadable: only the average colours of a few large squares are left.
+const SQUARES = 7;
+function hideArea(context, area, w, h) {
+  const x = Math.round(area.x * w), y = Math.round(area.y * h), wide = Math.max(2, Math.round(area.w * w)), tall = Math.max(2, Math.round(area.h * h)), long = Math.max(wide, tall), nx = Math.max(1, Math.round((SQUARES * wide) / long)), ny = Math.max(1, Math.round((SQUARES * tall) / long));
+  tinyArea ??= new OffscreenCanvas(SQUARES, SQUARES);
+  const { data } = context.getImageData(x, y, wide, tall), small = tinyArea.getContext("2d"), sums = new Float64Array(nx * ny * 4);
+  for (let j = 0; j < tall; j++) for (let i = 0; i < wide; i++) { const k = (Math.floor((j * ny) / tall) * nx + Math.floor((i * nx) / wide)) * 4, p = (j * wide + i) * 4; sums[k] += data[p]; sums[k + 1] += data[p + 1]; sums[k + 2] += data[p + 2]; sums[k + 3]++; }
+  const out = small.createImageData(nx, ny); for (let k = 0; k < sums.length; k += 4) { for (let c = 0; c < 3; c++) out.data[k + c] = sums[k + c] / (sums[k + 3] || 1); out.data[k + 3] = 255; }
+  small.putImageData(out, 0, 0); context.imageSmoothingEnabled = false; context.drawImage(tinyArea, 0, 0, nx, ny, x, y, wide, tall); context.imageSmoothingEnabled = true;
+}
+
 // `reader(item)` gives the FrameReader of a clip or a picture on top.
 export function drawMoment(context, project, time, reader) {
   const { width: w, height: h } = context.canvas;
   context.fillStyle = "#000"; context.fillRect(0, 0, w, h);
-  for (const { item, at, main } of picturesAt(project, time)) {
-    const picture = reader(item)?.picture(), seen = strength(item, at, time);
+  for (const { item: still, at, main, under } of picturesAt(project, time)) {
+    const item = main ? moved(still, (time - at) / lengthOf(still)) : still;
+    const picture = reader(item)?.picture(), seen = under ? 1 : strength(item, at, time);
     if (!picture) continue;
-    if (main) {
-      if (item.fit === "blur") blurred(context, picture, item, w, h);
-      drawPicture(context, picture, item, item.x * w, item.y * h, w, h, item.fit === "cover");
+    if (main && item.melt && !under && time - at < item.melt) { // appears over the clip before
+      layer ??= new OffscreenCanvas(1, 1); if (layer.width !== w || layer.height !== h) { layer.width = w; layer.height = h; }
+      const c = layer.getContext("2d"); c.fillStyle = "#000"; c.fillRect(0, 0, w, h); drawMain(c, picture, item, w, h);
+      context.globalAlpha = (time - at) / item.melt; context.drawImage(layer, 0, 0); context.globalAlpha = 1;
+    } else if (main) {
+      drawMain(context, picture, item, w, h);
       if (seen < 1) { context.fillStyle = `rgb(0 0 0 / ${1 - seen})`; context.fillRect(0, 0, w, h); }
     } else {
       const box = overlayBox(item, picture, w, h);
       context.globalAlpha = seen; drawPicture(context, picture, item, item.x * w, item.y * h, box.w, box.h, false); context.globalAlpha = 1;
     }
   }
-  for (const item of textsAt(project, time)) drawText(context, item, w, h);
+  for (const item of textsAt(project, time)) { const f = Math.min(item.fade || 0, item.length / 2); context.globalAlpha = f ? Math.min(1, (time - item.at) / f, (item.at + item.length - time) / f) : 1; drawText(context, item, w, h); context.globalAlpha = 1; }
 }

@@ -1,10 +1,14 @@
 import { emptyProject, layout, lengthOf, total, picturesAt, split, splitFree, duplicate, lift, lower, LOOK, LIMITS, trim, reorder, remove, cutSilence, readSubtitles, writeSubtitles, sizeFor, newId, RATIOS } from "./project.js";
 import { openMedia, loadThumbs, loadLevels, FrameReader, placeSound, LEVEL_RATE } from "./media.js";
 import { drawMoment, drawText, textsAt, overlayBox } from "./picture.js";
-import { exportVideo, takePictures, soundPieces, bitrateFor } from "./export.js";
+import { exportVideo, takePictures, soundPieces, bitrateFor, chooseFormat } from "./export.js";
 import { offerTools } from "./agent.js";
 import { openStore } from "./store.js";
-import { t, code, other, switchLanguage } from "./text.js";
+import { Folder, canOpenFolders, allowed, everyMoment } from "./folder.js";
+import { writeEdit, readEdit } from "./edit-file.js";
+import { broken, widen, changes } from "./rules.js";
+import { wordsOf } from "./words.js";
+import { t, code, other, switchLanguage, stepName } from "./text.js";
 
 const $ = (id) => document.getElementById(id);
 function el(tag, props = {}, ...children) {
@@ -24,12 +28,16 @@ let store = null, kept = JSON.stringify(project), files = Promise.resolve(), exp
 function complain(error) { report(error); if (!complained) say(t("notKept")); complained = true; }
 async function keep() {
   const text = JSON.stringify(project);
+  if (folder) return keepInFolder(text);
   if (!store || text === kept) return;
   try { await files; await store.saveProject(text); kept = text; } catch (error) { store = null; complain(error); }
 }
-function keepFile(m, file) { if (store) files = files.then(() => store?.saveFile(m.id, file)).catch((error) => { store = null; complain(error); }); }
+function keepFile(m, file) { if (store && !folder) files = files.then(() => store?.saveFile(m.id, file)).catch((error) => { store = null; complain(error); }); }
 async function restore() {
   try { store = await openStore(); if (!store) { complained = true; return say(t("otherTab")); } } catch (error) { return complain(error); }
+  before = await store.folder().catch(report);
+  if (before && canOpenFolders() && await allowed(before, false).catch(() => false)) return openFolder(before);
+  labels();
   const old = await store.load().catch(report);
   if (!old) return;
   for (const { id, name, type, file } of old.files) { try { await prepare(new File([file], name, { type }), id); } catch (error) { report(error); } }
@@ -41,17 +49,129 @@ async function restore() {
 }
 function newDialog() {
   stop();
+  if (folder) return closeFolder();
   dialog(el("div", { className: "body" }, el("h2", {}, t("fresh")), el("p", { className: "soft" }, t("freshText")), el("div", { className: "row" }, closeButton("cancel"), el("button", { className: "main", onclick: async () => {
     $("dialog").close(); project = emptyProject(); selected = null; now = 0; past.length = future.length = 0; media.clear();
     refresh(); drawFiles(); await files; await store?.clear().catch(complain); kept = "";
   } }, t("fresh")))));
 }
 
+// A folder on the disk instead of the store of the browser. The edit is a file in it, and others may change it too.
+let folder = null, before = null, rev = 0, saving = Promise.resolve(), looks = 0, looking = false, answering = false, known = "", pending = "", pictures = 0, unwatch = null;
+const LOOK_EVERY = 350, FILES_EVERY = 6, NOTES = 20;
+const listOf = (list) => JSON.stringify(list.map((f) => [f.name, f.size, f.changed]));
+const durations = () => new Map([...media.values()].map((m) => [m.id, m.duration]));
+function keepInFolder(text) {
+  saving = saving.then(async () => { if (!folder || text === kept || text !== JSON.stringify(project)) return; if (await folder.save(writeEdit(project, rev + 1))) { rev++; kept = text; } }).catch(complain);
+  return saving;
+}
+function empty() { stop(); unwatch?.(); unwatch = folder = null; project = emptyProject(); selected = null; now = 0; past.length = future.length = steps.length = 0; fresh.clear(); media.clear(); kept = JSON.stringify(project); }
+async function closeFolder() { await keep(); empty(); before = null; await store?.folder(null).catch(report); refresh(); drawFiles(); }
+async function chooseFolder() {
+  let handle;
+  try { handle = before && await allowed(before, true) ? before : await showDirectoryPicker({ mode: "readwrite", id: "cutpage" }); } catch (error) { if (error.name !== "AbortError") { report(error); say(t("noFolder")); } return; }
+  await openFolder(handle);
+}
+async function openFolder(handle) {
+  await keep(); empty(); refresh(); say(`${t("opening")} ${handle.name}…`);
+  const next = new Folder(handle), problems = [];
+  try {
+    const text = await next.load(ai.folderGuide()), list = await next.list();
+    for (const { file } of list) { try { await prepare(file, file.name, true); } catch (error) { report(error); problems.push(file.name); } }
+    if (text) ({ project, rev } = readEdit(text, durations())); else rev = 0;
+    rev ??= 0; known = pending = listOf(list);
+  } catch (error) { report(error); empty(); refresh(); drawFiles(); return say(`${t("noFolderEdit")} ${error.message}`); }
+  folder = next; before = handle; kept = ""; await store?.folder(handle).catch(report);
+  unwatch = everyMoment(look, LOOK_EVERY); refresh(); drawFiles(); await keep();
+  say(problems.length ? `${problems.join(", ")} ${t("badFormat")}` : t("folderOpen"));
+}
+// Looks for what others did in the folder: the edit file, new videos, and a letter from an AI.
+async function look() {
+  if (looking || !folder) return;
+  looking = true;
+  const here = folder;
+  try {
+    await saving; const text = await here.changed();
+    if (text !== null && folder === here) await take(text);
+    if (++looks % FILES_EVERY === 0) await newFiles(await here.list());
+    if (!answering) { const letter = await here.letter(); if (letter) { answering = true; answer(here, letter).catch(report).finally(() => { answering = false; }); } }
+  } catch (error) { if (folder === here) { empty(); refresh(); drawFiles(); say(t("folderGone")); } report(error); } finally { looking = false; }
+}
+async function take(text) {
+  await newFiles(await folder.list(), true);
+  try {
+    const read = readEdit(text, durations());
+    if (kept && JSON.stringify(project) !== kept) throw new Error("The person has changed the edit in this moment.");
+    if (read.rev !== null && read.rev !== rev) throw new Error(`The person or cutpage has changed the edit since you read it (rev is ${rev}, yours is ${read.rev}).`);
+    await step("file", () => change(() => { project = read.project; }));
+    // The file stays as its writer left it, unless ids are missing.
+    kept = idsAreThere(text) ? JSON.stringify(project) : "";
+    await folder.accepted();
+  } catch (error) { await folder.refuse(text, error.message); kept = ""; }
+  await keep();
+}
+const idsAreThere = (text) => { const raw = JSON.parse(text); return ["clips", "overlays", "texts", "music"].every((track) => (raw[track] || []).every((x) => x.id)); };
+// Two looks have to agree, because a file that is still being copied grows.
+async function newFiles(list, now = false) {
+  const text = listOf(list), steady = text === pending || now; pending = text;
+  if (!steady || text === known) return;
+  known = text;
+  for (const { file } of list) if (!media.has(file.name)) { try { await prepare(file, file.name, true); } catch (error) { report(error); } }
+  drawFiles(); drawButtons(); $("empty").hidden = media.size > 0;
+}
+async function answer(here, letter) {
+  if (letter.error) return here.answer({ error: letter.error });
+  const answers = [];
+  for (const { tool, input } of letter.steps) {
+    try {
+      const { image, ...result } = await ai.run(tool, input);
+      if (image) result.picture = await here.picture(`look-${(pictures++ % NOTES) + 1}.jpg`, await (await fetch(image)).blob());
+      answers.push({ tool, ...result });
+    } catch (error) { answers.push({ tool, error: error.message }); break; }
+  }
+  if (folder === here) { await keep(); await saving; }
+  await here.answer({ answers, ...(answers.length < letter.steps.length ? { notDone: letter.steps.length - answers.length } : {}) });
+}
+
+// What is said in a file. Kept, in a folder also as a file there.
+const wordFile = (m) => `words-${m.name}.json`;
+async function transcribe(m, { language, size = "quick", again }) {
+  if (m.words && !again) return;
+  if (folder && !again) { const old = await folder.words(wordFile(m)); if (old?.seconds === m.duration) { m.words = old.words; return; } }
+  hear(m); const about = t("hearing");
+  try { m.words = await wordsOf(m, { language, size }, ({ part, loading, of }) => say(loading === undefined ? `${about} ${m.name} · ${Math.round(part * 100)}%` : `${t("loadingWords")} ${Math.round(loading / 1e6)} / ${Math.round(of / 1e6)} MB`)); $("message").hidden = true; }
+  catch (error) { report(error); throw new Error(`The speech recogniser did not work: ${error.message}. The first time it needs the internet.`); }
+  await folder?.picture(wordFile(m), JSON.stringify({ seconds: m.duration, words: m.words }));
+}
+
+// What an AI did: a list to look at, to jump to and to take back. A step that breaks a decision of the person is undone at once.
+const steps = [], fresh = new Set();
+let byAI = 0;
+async function step(name, action) {
+  const was = JSON.stringify(project), old = [[...past], [...future]];
+  byAI++;
+  try {
+    const result = await action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
+    if (why) { stop(); project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
+    const what = changes(JSON.parse(was), project);
+    if (what) { steps.push({ name, at: what.at, about: aboutStep(JSON.parse(was), what.ids), was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); refresh(); }
+    return result;
+  } finally { byAI--; }
+}
+// Which item a step was about, and by how much the video got shorter or longer.
+function aboutStep(was, ids) {
+  const item = ids.length === 1 && find(ids[0])?.item, by = total(project) - total(was);
+  return [item && (item.text || media.get(item.media)?.name), was.ratio !== project.ratio && project.ratio, Math.abs(by) >= 0.05 && `${by > 0 ? "+" : "−"}${Math.abs(by).toFixed(1)} ${t("seconds")}`].filter(Boolean).join(" · ");
+}
+function seen() { steps.length = 0; fresh.clear(); refresh(); }
+function takeBack(from) { const { was } = steps[from]; change(() => { project = JSON.parse(was); }); steps.length = from; if (!from) fresh.clear(); refresh(); }
+
+const AI_FOLDER_PROMPT = (name) => `Edit a video for me. My folder "${name}" is open in the video editor cutpage. Go to that folder and read cutpage-ai/HOW.md first; it explains how you edit there. Then ask me what I want.`;
 const AI_PROMPT = "Edit a video for me in cutpage, the page that is open in the browser. Run `cutpage.help()` in the page first; it explains the tools. Then ask me what I want.";
 function aiDialog() {
   stop();
-  const copy = el("button", { className: "main", onclick: async () => { await navigator.clipboard.writeText(AI_PROMPT).catch(report); copy.textContent = t("copied"); } }, t("copyPrompt"));
-  dialog(el("div", { className: "body" }, el("h2", {}, t("ai")), el("p", {}, t("aiText")), el("textarea", { readOnly: true, rows: 4, value: AI_PROMPT, ariaLabel: t("ai") }), el("p", { className: "soft" }, t("aiNote")), el("div", { className: "row" }, closeButton(), copy)));
+  const prompt = folder ? AI_FOLDER_PROMPT(folder.name) : AI_PROMPT, copy = el("button", { className: "main", onclick: async () => { await navigator.clipboard.writeText(prompt).catch(report); copy.textContent = t("copied"); } }, t("copyPrompt"));
+  dialog(el("div", { className: "body" }, el("h2", {}, t("ai")), el("p", {}, t(folder ? "aiFolderText" : "aiText")), el("textarea", { readOnly: true, rows: 5, value: prompt, ariaLabel: t("ai") }), el("p", { className: "soft" }, t(folder ? "aiFolderNote" : "aiNote")), !folder && canOpenFolders() ? el("button", { onclick: () => { $("dialog").close(); chooseFolder(); } }, t("aiOpenFolder")) : null, el("div", { className: "row" }, closeButton(), copy)));
 }
 
 // Changing the edit
@@ -64,6 +184,8 @@ function refresh() {
   if (selected && !find(selected)) selected = null;
   const used = new Set([...project.clips, ...project.overlays].map((c) => c.id));
   for (const [id, r] of readers) if (!used.has(id)) { r.close(); readers.delete(id); }
+  if (!byAI) widen(project);
+  for (const x of [...project.clips, ...project.overlays, ...project.music]) hear(media.get(x.media));
   now = Math.min(now, total(project));
   const [w, h] = sizeFor(project.ratio, PREVIEW_HEIGHT);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -125,11 +247,11 @@ function goTo(time) { const again = Boolean(playing); stop(); now = Math.min(Mat
 let messageTimer;
 function say(text) { $("message").textContent = text; $("message").hidden = false; clearTimeout(messageTimer); messageTimer = setTimeout(() => { $("message").hidden = true; }, 6000); }
 function report(error) { console.warn(error); }
+function hear(m) { m.listening ??= loadLevels(m, () => { drawFiles(); drawTimeline(); }).catch(report); }
 async function prepare(file, id) {
   const m = await openMedia(file, id), changed = () => { drawFiles(); drawTimeline(); };
   media.set(m.id, m);
   loadThumbs(m, changed).catch(report);
-  m.listening = loadLevels(m, changed).catch(report);
   return m;
 }
 async function addFiles(list) {
@@ -137,14 +259,19 @@ async function addFiles(list) {
   for (const file of list) {
     if (/\.(srt|vtt)$/i.test(file.name)) { addSubtitles(await file.text(), file.name); continue; }
     try {
-      const first = !project.clips.length && !media.size, m = await prepare(file);
-      keepFile(m, file);
+      const first = !project.clips.length && !project.music.length, m = folder ? await fromFolder(file) : await prepare(file);
+      if (!folder) keepFile(m, file);
       if (m.silent) say(`${file.name} ${t("silentCodec")} ${m.silent}`);
       if (first && m.width) project.ratio = m.width > m.height * 1.1 ? "16:9" : m.height > m.width * 1.1 ? "9:16" : "1:1";
       place(m);
     } catch (error) { report(error); say(`${file.name} ${error.message.startsWith("codec ") ? `${t("badCodec")} ${error.message.slice(6)}` : t("badFormat")}`); }
   }
   drawFiles();
+}
+// A file that is added while a folder is open is copied into it.
+async function fromFolder(file) {
+  const there = (await folder.list()).find((f) => f.name === file.name && f.size === file.size), inside = there?.file ?? await folder.bring(file);
+  return media.get(inside.name) ?? prepare(inside, inside.name);
 }
 function place(m, voiceAt) {
   change(() => {
@@ -165,7 +292,7 @@ async function record() {
   recorder.ondataavailable = (e) => parts.push(e.data);
   recorder.onstop = async () => {
     recording = null; sound.getTracks().forEach((track) => track.stop()); stop(); drawButtons();
-    try { const file = new File(parts, `${t("voice")} ${stamp(from)}`, { type: recorder.mimeType }), m = await prepare(file); keepFile(m, file); place(m, from); drawFiles(); } catch (error) { report(error); say(t("noVoice")); }
+    try { const name = `${t("voice")} ${stamp(from)}`, file = new File(parts, folder ? `${name.replace(":", "m")}s.${recorder.mimeType.includes("mp4") ? "m4a" : "webm"}` : name, { type: recorder.mimeType }), m = folder ? await fromFolder(file) : await prepare(file); if (!folder) keepFile(m, file); place(m, from); drawFiles(); } catch (error) { report(error); say(t("noVoice")); }
   };
   recorder.start(); await play(); drawButtons();
 }
@@ -176,6 +303,13 @@ function addSubtitles(text, name) {
   change(() => { const look = { ...textLook(), size: 0.06 }; project.texts.push(...found.map((x) => ({ id: newId(), ...look, ...x }))); });
 }
 function addText() { change(() => { const item = { id: newId(), at: now, length: Math.max(1, Math.min(3, total(project) - now || 3)), text: t("newText"), ...textLook() }; project.texts.push(item); selected = item.id; }); $("words")?.select(); }
+// Words for the AI at a moment: "here it drags".
+function noteHere() { change(() => { project.notes.push({ id: newId(), at: now, text: "" }); selected = null; }); [...$("side").querySelectorAll(".note textarea")].at(-1)?.focus(); }
+function drawNotes() {
+  let first = true;
+  return project.notes.map((n) => el("div", { className: "note" }, el("div", { className: "row" }, el("button", { className: "plain", onclick: () => goTo(n.at) }, `✎ ${stamp(n.at)}`), el("span", { className: "space" }), el("button", { className: "plain", ariaLabel: t("remove"), onclick: () => change(() => { project.notes = project.notes.filter((x) => x.id !== n.id); }) }, "×")),
+    el("textarea", { rows: 2, value: n.text, ariaLabel: `${t("noteHere")} ${stamp(n.at)}`, placeholder: t("noteTimeExample"), oninput: (e) => { if (first) { remember(); first = false; } project.notes.find((x) => x.id === n.id).text = e.target.value; drawButtons(); }, onblur: () => { first = true; } })));
+}
 function splitHere() { change(() => { const at = find(selected); const id = ["music", "overlays"].includes(at?.track) ? splitFree(project, at.track, selected, now) : split(project, now); if (id) selected = id; }); }
 function copySelected() { const at = find(selected); if (at) change(() => { selected = duplicate(project, at.track, selected); }); }
 function removeSelected() { if (selected) change(() => remove(project, selected)); }
@@ -185,18 +319,19 @@ function removeSelected() { if (selected) change(() => remove(project, selected)
 const stamp = (s, fine = true) => { const v = Math.max(0, s); return `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")}${fine ? `.${Math.floor((v % 1) * 10)}` : ""}`; };
 function drawButtons() {
   const length = total(project);
-  $("play").textContent = t(playing ? "pause" : "play"); for (const id of ["play", "export", "split", "silence", "record"]) $(id).disabled = !length; $("record").textContent = t(recording ? "recordStop" : "record"); $("record").classList.toggle("hot", Boolean(recording)); $("fresh").disabled = !media.size;
+  $("play").textContent = t(playing ? "pause" : "play"); for (const id of ["play", "export", "split", "silence", "record", "note"]) $(id).disabled = !length; $("record").textContent = t(recording ? "recordStop" : "record"); $("record").classList.toggle("hot", Boolean(recording)); $("fresh").disabled = !media.size && !folder;
   $("text").disabled = $("subtitles").disabled = !media.size; $("remove").disabled = $("duplicate").disabled = !selected; $("undo").disabled = !past.length; $("redo").disabled = !future.length;
 }
 function drawFiles() {
   $("files").replaceChildren(...[...media.values()].map((m) => { const picture = el("canvas", { width: 62, height: 40 }); if (m.thumbs[0]) { const p = m.thumbs[Math.min(1, m.thumbs.length - 1)].picture; picture.width = p.width; picture.height = p.height; picture.getContext("2d").drawImage(p, 0, 0); }
     return el("button", { className: "file", title: `${m.name}\n${t("use")}`, onclick: () => place(m) }, picture, el("span", {}, el("b", {}, m.name), el("span", { className: "soft" }, m.kind === "image" ? `${m.width}×${m.height}` : stamp(m.duration, false)))); }));
 }
+let lanesMarks = [];
 let scale = 50; // pixels per second
 function measure() { const room = $("scroll").clientWidth - 48, all = Math.max(total(project), ...[...project.music, ...project.overlays].map((m) => m.at + lengthOf(m)), ...project.texts.map((x) => x.at + x.length), 1); scale = Math.max(room / all, 0.5) * (1 + (zoom / 100) ** 2 * Math.max(3, all * 1.6)); scale = Math.min(scale, 400); return all; }
 function drawItem(item, track, at, length) {
   const m = media.get(item.media), width = Math.max(3, length * scale - (track === "clips" ? 1 : 0));
-  const node = el("div", { className: `item${item.id === selected ? " on" : ""}`, style: `left:${16 + at * scale}px;width:${width}px`, onpointerdown: (e) => grab(e, item, track) });
+  const node = el("div", { className: `item${item.id === selected ? " on" : ""}${fresh.has(item.id) ? " fresh" : ""}${item.keep ? " kept" : ""}`, style: `left:${16 + at * scale}px;width:${width}px`, onpointerdown: (e) => grab(e, item, track) });
   node.dataset.id = item.id;
   if (m) {
     const picture = el("canvas", { width: Math.min(6000, Math.ceil(width)), height: { clips: 60, overlays: 40 }[track] || 38 }), c = picture.getContext("2d"), squeeze = picture.width / width, speed = item.speed || 1, h = picture.height;
@@ -212,19 +347,22 @@ function drawItem(item, track, at, length) {
     }
     node.append(picture);
   }
-  node.append(el("span", {}, track === "texts" ? item.text : `${m.name}${item.speed && item.speed !== 1 ? ` · ${item.speed}×` : ""}`));
+  if (item.between) lanesMarks.push(el("u", { style: `left:${16 + item.between[0] * scale}px;width:${(item.between[1] - item.between[0]) * scale}px`, title: t("between") }));
+  node.append(el("span", {}, `${item.keep ? "🔒 " : ""}${item.silent ? "🔇 " : ""}${item.note ? "✎ " : ""}`, track === "texts" ? item.text : `${m.name}${item.speed && item.speed !== 1 ? ` · ${item.speed}×` : ""}`));
   return node;
 }
+function fill(track, draw) { lanesMarks = []; const nodes = draw(); $(track).replaceChildren(...lanesMarks, ...nodes); }
 function drawTimeline() {
   const all = measure();
   $("lanes").style.width = `${all * scale + 48}px`;
   const steps = [0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800], step = steps.find((s) => s * scale > 62) || 3600, marks = [];
   for (let i = 0; i * step <= all && i < 600; i++) marks.push(el("i", { style: `left:${16 + i * step * scale}px` }, stamp(i * step, step < 1)));
+  for (const n of project.notes) marks.push(el("b", { className: "note-mark", style: `left:${16 + n.at * scale}px`, title: n.text }, "✎"));
   $("ruler").replaceChildren(...marks);
-  $("clips").replaceChildren(...layout(project.clips).map((p) => drawItem(p.clip, "clips", p.at, p.length)));
-  $("overlays").hidden = !project.overlays.length; $("overlays").replaceChildren(...project.overlays.map((o) => drawItem(o, "overlays", o.at, lengthOf(o))));
-  $("texts").replaceChildren(...project.texts.map((x) => drawItem(x, "texts", x.at, x.length)));
-  $("music").replaceChildren(...project.music.map((m) => drawItem(m, "music", m.at, m.end - m.start)));
+  fill("clips", () => layout(project.clips).map((p) => drawItem(p.clip, "clips", p.at, p.length)));
+  $("overlays").hidden = !project.overlays.length; fill("overlays", () => project.overlays.map((o) => drawItem(o, "overlays", o.at, lengthOf(o))));
+  fill("texts", () => project.texts.map((x) => drawItem(x, "texts", x.at, x.length)));
+  fill("music", () => project.music.map((m) => drawItem(m, "music", m.at, m.end - m.start)));
   drawHead();
 }
 function drawHead(follow = false) {
@@ -232,29 +370,48 @@ function drawHead(follow = false) {
   $("head").style.left = `${x - 1}px`; $("time").textContent = `${stamp(now)} / ${stamp(total(project))}`;
   if (follow && (x > box.scrollLeft + box.clientWidth - 40 || x < box.scrollLeft)) box.scrollLeft = x - 80;
 }
+// Nothing is selected: what the video should become, and what an AI did.
+function drawOverview(box) {
+  if (box.contains(document.activeElement) && document.activeElement.matches("textarea") && !byAI && box.querySelectorAll(".note").length === project.notes.length) return;
+  let first = true;
+  const back = steps.map((s, i) => ({ ...s, i })).reverse().slice(0, 40);
+  box.replaceChildren(...[media.size ? el("label", {}, el("span", {}, t("wish")), el("textarea", { id: "wish", rows: 4, value: project.wish, placeholder: t("wishExample"), oninput: (e) => { if (first) { remember(); first = false; } project.wish = e.target.value; drawButtons(); }, onblur: () => { first = true; } })) : null, ...drawNotes(),
+    steps.length ? el("div", { id: "steps" }, el("h2", {}, t("stepsByAI")), el("p", { className: "soft" }, t("stepsText")), el("ol", {}, back.map(({ name, at, about, i }) => el("li", {}, el("button", { className: "plain", onclick: () => goTo(at) }, el("small", {}, stamp(at)), el("span", {}, stepName(name), about ? el("small", {}, about) : null)), el("button", { className: "plain", title: t("takeBackFrom"), ariaLabel: t("takeBackFrom"), onclick: () => takeBack(i) }, "↩")))),
+      el("div", { className: "row" }, el("button", { className: "main", onclick: seen }, t("fine")), el("button", { onclick: () => takeBack(0) }, t("takeBackAll")))) : null,
+    el("p", { className: "soft" }, t("nothing"))].filter(Boolean));
+}
 const opened = new Set(); // parts of the side panel that are unfolded
 function drawSide() {
   const found = selected && find(selected), box = $("side");
-  if (!found) return box.replaceChildren(el("p", { className: "soft" }, t("nothing")));
+  if (!found) return drawOverview(box);
   const { item, track } = found;
-  let fresh = true; // one step of undo for one movement of a slider
-  const set = (key, value) => { if (fresh) { stop(); remember(); fresh = false; } item[key] = value; drawTimeline(); drawButtons(); show(); };
-  const slider = (label, key, format, [min, max, step] = LIMITS[key]) => { const value = el("span", {}, format(item[key])); return el("label", {}, el("span", {}, t(label), value), el("input", { type: "range", min, max, step, value: item[key], "data-key": key, ariaLabel: t(label), oninput: (e) => { set(key, Number(e.target.value)); value.textContent = format(item[key]); }, onchange: () => { fresh = true; } })); };
-  const choice = (label, key, values) => el("label", {}, el("span", {}, t(label)), el("select", { "data-key": key, ariaLabel: t(label), onchange: (e) => { set(key, e.target.value); fresh = true; } }, values.map((v) => el("option", { value: v, selected: v === item[key] }, t(v)))));
+  let first = true; // one step of undo for one movement of a slider
+  const set = (key, value) => { if (first) { stop(); remember(); first = false; } item[key] = value; drawTimeline(); drawButtons(); show(); };
+  const slider = (label, key, format, [min, max, step] = LIMITS[key]) => { const value = el("span", {}, format(item[key])); return el("label", {}, el("span", {}, t(label), value), el("input", { type: "range", min, max, step, value: item[key], "data-key": key, ariaLabel: t(label), oninput: (e) => { set(key, Number(e.target.value)); value.textContent = format(item[key]); }, onchange: () => { first = true; } })); };
+  const choice = (label, key, values) => el("label", {}, el("span", {}, t(label)), el("select", { "data-key": key, ariaLabel: t(label), onchange: (e) => { set(key, e.target.value); first = true; } }, values.map((v) => el("option", { value: v, selected: v === item[key] }, t(v)))));
+  const press = (label, on, action) => el("button", { ariaPressed: String(Boolean(on)), onclick: () => change(action) }, t(label));
+  const mine = () => {
+    const place = track === "clips" ? layout(project.clips).find((p) => p.clip === item) : { at: item.at, length: track === "texts" ? item.length : lengthOf(item) }, tenth = (v) => Math.round(v * 10) / 10;
+    const edge = (i) => el("input", { type: "number", min: 0, step: 0.1, value: item.between[i], ariaLabel: t(i ? "betweenTo" : "betweenFrom"), onchange: (e) => change(() => { const v = Math.max(0, Number(e.target.value) || 0); item.between = i ? [item.between[0], Math.max(v, item.between[0] + 0.1)] : [Math.min(v, item.between[1] - 0.1), item.between[1]]; }) });
+    return [el("div", { className: "row wrap" }, track !== "texts" && media.get(item.media).audio ? press("silent", item.silent, () => { item.silent = !item.silent; item.volume = item.silent ? 0 : 1; }) : null, press("keepIt", item.keep, () => { item.keep = !item.keep; }), press("betweenIt", item.between, () => { item.between = item.between ? undefined : [Math.floor(place.at * 10) / 10, tenth(place.at + place.length + 0.05)]; })),
+      item.between ? el("div", { className: "row edges" }, edge(0), "–", edge(1), t("seconds")) : null,
+      el("label", {}, el("span", {}, t("note")), el("textarea", { "data-key": "note", rows: 2, value: item.note || "", ariaLabel: t("note"), placeholder: t("noteExample"), oninput: (e) => set("note", e.target.value), onchange: () => { first = true; } }))];
+  };
+  const fine = (...inside) => el("details", { open: opened.has("fine") || (!folder && !opened.has("closed")), ontoggle: (e) => { if (e.target !== e.currentTarget) return; if (e.target.open) { opened.add("fine"); opened.delete("closed"); } else { opened.delete("fine"); opened.add("closed"); } } }, el("summary", {}, t("fineTuning")), inside);
   const percent = (v) => `${Math.round(v * 100)}%`;
-  if (track === "texts") box.replaceChildren(...[el("h2", {}, t("text")), el("textarea", { id: "words", "data-key": "text", rows: 3, value: item.text, ariaLabel: t("text"), oninput: (e) => set("text", e.target.value), onchange: () => { fresh = true; } }), slider("size", "size", percent, LIMITS.textSize), choice("style", "style", ["outline", "box", "plain"]),
-    el("label", {}, el("span", {}, t("color")), el("input", { type: "color", "data-key": "color", value: item.color, ariaLabel: t("color"), oninput: (e) => set("color", e.target.value), onchange: () => { fresh = true; } })), el("p", { className: "soft" }, t("drag")),
-    project.texts.length > 1 ? el("button", { onclick: () => change(() => { const { size, color, style, x, y } = item; for (const other of project.texts) Object.assign(other, { size, color, style, x, y }); }) }, t("allTexts")) : null, el("button", { onclick: () => save(new Blob([writeSubtitles(project.texts)], { type: "text/plain" }), "subtitles.srt") }, t("saveSubtitles"))].filter(Boolean));
+  if (track === "texts") box.replaceChildren(...[el("h2", {}, t("text")), el("textarea", { id: "words", "data-key": "text", rows: 3, value: item.text, ariaLabel: t("text"), oninput: (e) => set("text", e.target.value), onchange: () => { first = true; } }), ...mine(), fine(slider("size", "size", percent, LIMITS.textSize), choice("style", "style", ["outline", "box", "plain"]),
+    el("label", {}, el("span", {}, t("color")), el("input", { type: "color", "data-key": "color", value: item.color, ariaLabel: t("color"), oninput: (e) => set("color", e.target.value), onchange: () => { first = true; } })), el("p", { className: "soft" }, t("drag")),
+    project.texts.length > 1 ? el("button", { onclick: () => change(() => { const { size, color, style, x, y } = item; for (const other of project.texts) Object.assign(other, { size, color, style, x, y }); }) }, t("allTexts")) : null, el("button", { onclick: () => save(new Blob([writeSubtitles(project.texts)], { type: "text/plain" }), "subtitles.srt") }, t("saveSubtitles")))].flat().filter(Boolean));
   else {
     const m = media.get(item.media);
     const picture = track !== "music", fold = (name, ...inside) => el("details", { open: opened.has(name), ontoggle: (e) => { if (e.target.open) opened.add(name); else opened.delete(name); } }, el("summary", {}, t(name)), inside);
-    const press = (label, action, more) => el("button", { onclick: () => change(action), ...more }, t(label)), seconds = (v) => `${v} ${t("seconds")}`;
-    box.replaceChildren(...[el("h2", {}, t({ clips: "clip", overlays: "overlay", music: "music" }[track])), el("p", { className: "soft", style: "overflow-wrap:anywhere" }, m.name), picture && m.kind === "video" ? slider("speed", "speed", (v) => `${v}×`) : null, m.audio ? slider("volume", "volume", percent) : null, track === "clips" ? choice("fit", "fit", ["contain", "blur", "cover"]) : null, track === "overlays" ? slider("size", "size", percent) : null,
+    const act = (label, action, more) => el("button", { onclick: () => change(action), ...more }, t(label)), seconds = (v) => `${v} ${t("seconds")}`;
+    box.replaceChildren(...[el("h2", {}, t({ clips: "clip", overlays: "overlay", music: "music" }[track])), el("p", { className: "soft", style: "overflow-wrap:anywhere" }, m.name), mine(), fine(picture && m.kind === "video" ? slider("speed", "speed", (v) => `${v}×`) : null, m.audio ? slider("volume", "volume", percent) : null, track === "clips" ? choice("fit", "fit", ["contain", "blur", "cover"]) : null, track === "overlays" ? slider("size", "size", percent) : null,
       slider("fadeIn", "fadeIn", seconds), slider("fadeOut", "fadeOut", seconds),
-      picture ? fold("frame", track === "clips" ? [slider("closer", "zoom", (v) => `${v}×`), slider("across", "x", percent), slider("down", "y", percent)] : null, el("div", { className: "row" }, press("turn", () => { item.turn = (item.turn + 90) % 360; }), press("mirror", () => { item.mirror = !item.mirror; }, { ariaPressed: String(item.mirror) }))) : null,
+      picture ? fold("frame", track === "clips" ? [slider("closer", "zoom", (v) => `${v}×`), slider("across", "x", percent), slider("down", "y", percent)] : null, el("div", { className: "row" }, act("turn", () => { item.turn = (item.turn + 90) % 360; }), act("mirror", () => { item.mirror = !item.mirror; }, { ariaPressed: String(item.mirror) }))) : null,
       picture ? fold("colors", slider("bright", "bright", percent), slider("contrast", "contrast", percent), slider("saturation", "color", percent)) : null,
-      track === "clips" && project.clips.length > 1 ? press("lift", () => lift(project, item.id)) : null, track === "overlays" ? [press("lower", () => lower(project, item.id)), el("p", { className: "soft" }, t("dragPicture"))] : null,
-      picture && m.audio ? el("p", { className: "soft" }, t("pitch")) : null].flat().filter(Boolean));
+      track === "clips" && project.clips.length > 1 ? act("lift", () => lift(project, item.id)) : null, track === "overlays" ? [act("lower", () => lower(project, item.id)), el("p", { className: "soft" }, t("dragPicture"))] : null,
+      null)].flat().filter(Boolean));
   }
 }
 
@@ -344,8 +501,9 @@ function exportDialog() {
 const videoName = () => (media.get(project.clips[0]?.media)?.name || "video").replace(/\.[^.]+$/, "");
 async function runExport(height, rate) {
   const name = videoName(), what = JSON.stringify(project), [w, h] = sizeFor(project.ratio, height);
-  let writable;
-  if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}-cut.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
+  let writable, place = null;
+  if (folder) { try { const format = await chooseFormat(w, h, bitrateFor(w, h, rate)); place = await folder.finished(`${name}-cut.${format?.ending ?? "mp4"}`); writable = place.writable; } catch (error) { report(error); return { failed: "The folder cannot be written to." }; } }
+  else if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}-cut.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
   const control = new AbortController(), bar = el("progress", { max: 1, value: 0 }), left = el("p", { className: "soft" }, t("working")), started = performance.now(), abort = () => control.abort();
   $("dialog").addEventListener("close", abort);
   dialog(el("div", { className: "body" }, el("h2", {}, t("exportTitle")), bar, left, el("div", { className: "row" }, closeButton("cancel"))));
@@ -353,9 +511,10 @@ async function runExport(height, rate) {
   try {
     const result = await exportVideo(structuredClone(project), media, { height, rate, writable, signal: control.signal, progress });
     exported = what; if (!writable) save(result.blob, `${name}-cut.${result.ending}`);
-    dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), el("p", { className: "soft" }, `${result.width}×${result.height}, ${rate} fps, ${((performance.now() - started) / 1000).toFixed(1)} ${t("seconds")}`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}-cut.${result.ending}`) }, t("again")), closeButton())));
-    return { name: `${name}-cut.${result.ending}`, width: result.width, height: result.height, sound: result.audio };
+    dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), place ? el("p", {}, place.name) : null, el("p", { className: "soft" }, `${result.width}×${result.height}, ${rate} fps, ${((performance.now() - started) / 1000).toFixed(1)} ${t("seconds")}`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}-cut.${result.ending}`) }, t("again")), closeButton())));
+    return { name: place?.name ?? `${name}-cut.${result.ending}`, width: result.width, height: result.height, sound: result.audio };
   } catch (error) {
+    await place?.remove();
     if (control.signal.aborted) return { failed: "The person cancelled the export." };
     report(error); dialog(el("div", { className: "body" }, el("h2", {}, t("failed")), el("p", {}, error.message === "encoder" ? t("noEncoder") : error.message), el("div", { className: "row" }, closeButton())));
     return { failed: error.message === "encoder" ? "This browser cannot write video in this size. Try a smaller one." : error.message };
@@ -366,9 +525,11 @@ async function runExport(height, rate) {
 
 function labels() {
   document.documentElement.lang = code();
-  for (const id of ["add", "export", "split", "duplicate", "remove", "silence", "text", "subtitles", "undo", "redo", "fresh", "ai"]) $(id).textContent = t(id);
+  for (const id of ["add", "export", "split", "duplicate", "remove", "silence", "text", "subtitles", "undo", "redo", "fresh", "ai"]) $(id).textContent = t(id); $("note").textContent = t("noteHere");
   $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play");
   $("empty").children[0].textContent = t("drop"); $("empty").children[1].textContent = "VideoEncoder" in window ? t("dropText") : t("noWebCodecs"); $("empty").children[2].textContent = t("add");
+  $("folder").hidden = $("empty-folder").hidden = !canOpenFolders(); $("folder").textContent = folder ? `📁 ${folder.name}` : before ? `${t("goOn")} ${before.name}` : t("openFolder"); $("folder").disabled = Boolean(folder); $("empty-folder").textContent = before && !folder ? `${t("goOn")} ${before.name}` : t("openFolder"); $("empty-folder").title = t("folderText");
+  if (folder) { $("fresh").textContent = t("closeFolder"); $("empty").children[0].textContent = t("emptyFolder"); $("empty").children[1].textContent = ""; $("empty-folder").hidden = true; }
   $("ratios").replaceChildren(...Object.keys(RATIOS).map((r) => el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, r)));
 }
 
@@ -376,7 +537,7 @@ function labels() {
 const choose = (accept) => { $("file").accept = accept; $("file").click(); }, every = $("file").accept;
 $("add").onclick = $("empty").children[2].onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
 $("file").onchange = async () => { const files = [...$("file").files]; $("file").value = ""; await addFiles(files); };
-$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("export").onclick = exportDialog;
+$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
 $("undo").onclick = () => travel(past, future); $("redo").onclick = () => travel(future, past); $("language").onclick = () => { switchLanguage(); refresh(); drawFiles(); };
 $("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("scroll").scrollLeft = 16 + now * scale - $("scroll").clientWidth / 2; };
 $("scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); $("zoom").value = zoom = Math.min(100, Math.max(0, zoom - e.deltaY / 6)); $("zoom").oninput({ target: $("zoom") }); }, { passive: false });
@@ -387,17 +548,22 @@ addEventListener("keydown", (e) => {
 });
 for (const name of ["dragenter", "dragover"]) addEventListener(name, (e) => { e.preventDefault(); document.body.classList.add("over"); });
 for (const name of ["dragleave", "drop"]) addEventListener(name, (e) => { e.preventDefault(); if (name === "drop" || !e.relatedTarget) document.body.classList.remove("over"); });
-addEventListener("drop", (e) => addFiles([...e.dataTransfer.files]));
+addEventListener("drop", async (e) => {
+  const files = [...e.dataTransfer.files], items = [...e.dataTransfer.items].filter((i) => i.kind === "file"), handle = items.length === 1 && canOpenFolders() ? await items[0].getAsFileSystemHandle?.().catch(report) : null;
+  if (handle?.kind !== "directory") return addFiles(files);
+  if (await allowed(handle, true).catch(() => false)) openFolder(handle); else say(t("noFolder"));
+});
 addEventListener("beforeunload", (e) => { const text = JSON.stringify(project); if (total(project) && text !== kept && text !== exported) { keep(); e.preventDefault(); } });
 setInterval(keep, KEEP_EVERY);
 new ResizeObserver(() => drawTimeline()).observe($("scroll"));
 refresh();
-const ready = restore();
-offerTools({
+const ai = offerTools({
   project: () => project, media, find, play, stop, goTo, now: () => now, exportFile: runExport,
   // A step that `worked` says no to, or that fails, leaves no trace in the history.
   change(action, worked = () => true) { change(() => { try { action(project); } catch (error) { project = JSON.parse(past.pop()); throw error; } if (!worked()) past.pop(); }); drawButtons(); },
   select(id) { selected = id; refresh(); },
   travel: (back) => travel(...(back ? [past, future] : [future, past])),
+  step, transcribe,
   cutPauses: (options) => cutPauses(project.clips.filter((c) => media.get(c.media).audio), options),
 });
+const ready = restore();

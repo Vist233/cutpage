@@ -18,6 +18,13 @@ export async function chooseFormat(width, height, bitrate) {
   return open && { ending: "webm", video: open, audio: await getFirstEncodableAudioCodec(["opus"], sound) };
 }
 
+// The sound of all pieces between two seconds of the timeline.
+export async function mix(pieces, from, until, sampleRate) {
+  const context = new OfflineAudioContext(2, Math.max(1, Math.round((until - from) * sampleRate)), sampleRate);
+  await Promise.all(pieces.map((p) => placeSound(context, context.destination, p, from, until, 0)));
+  return context.startRendering();
+}
+
 const newReader = (item, media, w, h) => new FrameReader(media.get(item.media), Math.max(w, h) * (item.fit === "contain" ? 1 : 2) * item.zoom);
 // The pictures at the given times (in rising order), each on its own canvas.
 export async function takePictures(project, media, times, height) {
@@ -48,12 +55,7 @@ export async function exportVideo(project, media, { height, rate, writable, sign
 
   const readers = new Map(), reader = (clip) => readers.get(clip.id);
   let heard = 0;
-  const addSound = async () => {
-    const until = Math.min(length, heard + SOUND_BLOCK), context = new OfflineAudioContext(2, Math.max(1, Math.round((until - heard) * SOUND_RATE)), SOUND_RATE);
-    await Promise.all(pieces.map((p) => placeSound(context, context.destination, p, heard, until, 0)));
-    await sound.add(await context.startRendering());
-    heard = until;
-  };
+  const addSound = async () => { const until = Math.min(length, heard + SOUND_BLOCK); await sound.add(await mix(pieces, heard, until, SOUND_RATE)); heard = until; };
   try {
     const frames = Math.max(1, Math.round(length * rate));
     for (let i = 0; i < frames; i++) {
