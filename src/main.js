@@ -23,6 +23,7 @@ function el(tag, props = {}, ...children) {
 function name(node, picture, text) { node.replaceChildren(icon(picture), el("span", {}, text)); if (node.matches(".bare, .may")) node.title = text; }
 // A phone: one screen without scrolling, the playhead stands still in the middle, and the timeline moves under it.
 const phone = matchMedia("(max-width: 900px), (max-height: 500px) and (pointer: coarse)"), finger = matchMedia("(pointer: coarse)");
+const MESSAGE_STAYS = 3000; // milliseconds
 const PREVIEW_HEIGHT = 540, AHEAD = 1.5, HISTORY = 200, NO_SOUND = 1000, EDGE = 9, BIG_FILE = 900e6;
 let project = emptyProject(), selected = null, now = 0, playing = null, zoom = 0;
 const media = new Map(), readers = new Map(), past = [], future = [], canvas = $("preview"), paint = canvas.getContext("2d", { alpha: false });
@@ -622,20 +623,22 @@ function exportDialog() {
   } }, `${t("still")} (${stamp(now)})`)));
 }
 const videoName = () => (media.get(project.clips[0]?.media)?.name || "video").replace(/\.[^.]+$/, "");
-async function runExport(height, rate) {
-  const name = videoName(), what = JSON.stringify(project), [w, h] = sizeFor(project.ratio, height);
+// `leaves`: the message at the end goes away by itself, because an AI cannot close it.
+async function runExport(height, rate, { name: wanted, leaves } = {}) {
+  const name = wanted ?? `${videoName()}-cut`, what = JSON.stringify(project), [w, h] = sizeFor(project.ratio, height);
   let writable, place = null;
-  if (folder) { try { const format = await chooseFormat(w, h, bitrateFor(w, h, rate)); place = await folder.finished(`${name}-cut.${format?.ending ?? "mp4"}`); writable = place.writable; } catch (error) { report(error); return { failed: "The folder cannot be written to." }; } }
-  else if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}-cut.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
+  if (folder) { try { const format = await chooseFormat(w, h, bitrateFor(w, h, rate)); place = await folder.finished(`${name}.${format?.ending ?? "mp4"}`); writable = place.writable; } catch (error) { report(error); return { failed: "The folder cannot be written to." }; } }
+  else if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
   const control = new AbortController(), bar = el("progress", { max: 1, value: 0 }), left = el("p", { className: "soft" }, t("working")), started = performance.now(), abort = () => control.abort();
   $("dialog").addEventListener("close", abort);
   dialog(el("div", { className: "body" }, el("h2", {}, t("exportTitle")), bar, left, el("div", { className: "row" }, closeButton("cancel"))));
   const progress = (part) => { bar.value = part; if (part > 0.03) left.textContent = `${Math.round(part * 100)}% · ${stamp(((performance.now() - started) / 1000 / part) * (1 - part), false)} ${t("left")}`; };
   try {
     const result = await exportVideo(structuredClone(project), media, { height, rate, writable, signal: control.signal, progress });
-    exported = what; if (!writable) save(result.blob, `${name}-cut.${result.ending}`);
-    dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), place ? el("p", {}, place.name) : null, el("p", { className: "soft" }, `${stamp(total(project))} · ${result.width}×${result.height} · ${rate} fps`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}-cut.${result.ending}`) }, t("again")), closeButton())));
-    return { name: place?.name ?? `${name}-cut.${result.ending}`, width: result.width, height: result.height, sound: result.audio };
+    exported = what; if (!writable) save(result.blob, `${name}.${result.ending}`);
+    dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), place ? el("p", {}, place.name) : null, el("p", { className: "soft" }, `${stamp(total(project))} · ${result.width}×${result.height} · ${rate} fps`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}.${result.ending}`) }, t("again")), closeButton())));
+    if (leaves) { const message = $("dialog").firstChild; setTimeout(() => { if ($("dialog").firstChild === message) $("dialog").close(); }, MESSAGE_STAYS); }
+    return { name: place?.name ?? `${name}.${result.ending}`, width: result.width, height: result.height, sound: result.audio };
   } catch (error) {
     await place?.remove();
     if (control.signal.aborted) return { failed: "The person cancelled the export." };

@@ -37,6 +37,8 @@ It also works without the internet (only the speech recogniser has to be downloa
 
 **Several AIs at once** can work on one edit, each with its own name, colour and pointer. (Tested with programs that play the AIs, not yet with a real team.)
 
+**A skill for agents** is in [`skill/`](skill/SKILL.md): how to edit well with cutpage, how five agents share one film, and a small program that opens cutpage in Chrome, takes steps over HTTP and films the page. Copy the folder to where your agent keeps its skills, in Claude Code `.claude/skills/cutpage`. With it, an agent that had never seen cutpage made a 48-second film from archive footage.
+
 **Then you judge.** *What the AI did* lists every step with its picture. Click one to go there, take it back, or say *Looks good*. On the timeline, orange is the AI's work and black is what you fixed.
 
 How it works: the edit is `cutpage.json` in your folder. The AI writes its steps into `cutpage-ai/do.json` and reads the answer from `cutpage-ai/done.json`; `cutpage-ai/HOW.md` explains all 28 tools to it. Keep the tab open, it may be in the background.

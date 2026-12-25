@@ -37,7 +37,7 @@ async function darkTimes(project, media) {
   for (const [i, picture] of (await takePictures(project, media, times, SMALL)).entries()) {
     const { data } = picture.getContext("2d").getImageData(0, 0, picture.width, picture.height); let sum = 0;
     for (let k = 0; k < data.length; k += 16) sum += data[k] + data[k + 1] + data[k + 2];
-    if (sum / (data.length / 16) / 3 < DARK) dark.push(round(times[i]));
+    if (sum / (data.length / 16) / 3 < DARK && !project.texts.some((x) => x.at <= times[i] && times[i] < x.at + x.length)) dark.push(round(times[i]));
   }
   return { every: round(length / n), dark };
 }

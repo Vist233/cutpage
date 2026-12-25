@@ -20,8 +20,8 @@ test("an AI cuts, fades, writes and exports", async () => {
   const cut = await call(page, "cut_out", { ranges: [[2, 3], [5, 5.5], [2.5, 4]] }); near(cut.length, 3.5, 0.03); near(cut.removedSeconds, 2.5, 0.01);
   await call(page, "add_text", { text: "██████", at: 0, length: 1.5, y: 0.8, style: "plain", textColor: "#ffffff" });
   const { clips } = await call(page, "get_project"), changed = await call(page, "change", { id: clips.at(-1).id, fadeOut: 0.4, volume: 0.5 }); assert.deepEqual([changed.item.fadeOut, changed.item.volume], [0.4, 0.5]);
-  const [download, done] = await Promise.all([page.waitForEvent("download"), call(page, "export", { height: 720, rate: 30 })]); assert.deepEqual([done.width, done.height], [1280, 720]); await download.path();
-  await page.locator("dialog").getByRole("button", { name: "Close" }).click(); const out = await exported(page, "agent");
+  const [download, done] = await Promise.all([page.waitForEvent("download"), call(page, "export", { height: 720, rate: 30, name: "my film" })]); assert.deepEqual([done.width, done.height], [1280, 720]); assert.equal(download.suggestedFilename(), done.name); assert.match(done.name, /^my film\.(mp4|webm)$/); await download.path();
+  assert.match((await call(page, "export", { name: "../x" })).error, /name must look like/); await page.locator("dialog[open]").waitFor({ state: "hidden", timeout: 8000 }); const out = await exported(page, "agent");
   assert.deepEqual([color(out.path, 1), color(out.path, 1, "iw/2", "ih*0.8"), color(out.path, 2.4), color(out.path, 1.8, "iw/2", "ih*0.8")], ["red", "white", "blue", "red"]); near(out.duration, 3.5, 0.12); assert.deepEqual(errors, []);
 });
 
@@ -109,4 +109,10 @@ test("person and AI talk: it says what it did, the person points at a clip and a
   await page.locator("#clips .item").nth(1).click(); await page.fill("#reply", "make this slower"); await page.press("#reply", "Enter"); const heard = await waits; assert.deepEqual([heard.said, heard.message, heard.selected], [true, "make this slower", heard.clips[1].id]);
   assert.ok(await page.locator("#said").isHidden()); assert.ok(await page.locator("#reply").isHidden()); assert.equal(await page.inputValue("#reply"), "");
   assert.equal((await call(page, "wait_for_person", { say: "Done.", seconds: 1 })).said, false); await page.fill("#reply", "one"); await page.click("#tell"); assert.equal((await call(page, "wait_for_person", { seconds: 1 })).message, "one"); assert.deepEqual(errors, []);
+});
+
+test("check knows a card with words from a black picture", async () => {
+  const { page, errors } = await start("rgb.$"); await fast(page); const { clips } = await call(page, "get_project"); await call(page, "change", { id: clips[0].id, bright: 0 });
+  const black = (await call(page, "check")).blackPicturesAt; assert.ok(black.length >= 5, JSON.stringify(black)); await call(page, "add_text", { text: "The end", at: 3, length: 3 });
+  const left = (await call(page, "check")).blackPicturesAt; assert.ok(left.length && left.every((time) => time < 3), JSON.stringify(left)); assert.deepEqual(errors, []);
 });

@@ -37,6 +37,8 @@
 
 **几个 AI 可以同时剪**同一个视频，各有名字、颜色和指针。（目前用扮演 AI 的程序测试过，还没有用真的 AI 团队试过。）
 
+**给智能体的 skill** 在 [`skill/`](skill/SKILL.md)：怎样用 cutpage 剪好片子，五个智能体怎样分工剪同一部片，还有一个小程序，负责在 Chrome 里打开 cutpage、用 HTTP 接收步骤、把页面录下来。把这个文件夹复制到你的智能体放 skill 的地方，Claude Code 是 `.claude/skills/cutpage`。一个从没见过 cutpage 的智能体靠它用老影像剪出了一部 48 秒的短片。
+
 **最后由你判断。**“AI 做了”列出每一步，带着画面。点一下跳过去，不满意就撤回，满意就点“可以”。时间线上，橙色是 AI 动过的，黑色是你定下的。
 
 原理：剪辑就是文件夹里的 `cutpage.json`。AI 把步骤写进 `cutpage-ai/do.json`，从 `cutpage-ai/done.json` 读结果，`cutpage-ai/HOW.md` 向它说明全部 28 个工具。标签页要保持打开，可以放在后台。
