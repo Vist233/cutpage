@@ -88,15 +88,16 @@ test("the picture stays inside its area in every shape and window", async () => 
     assert.ok(c.y >= s.y && c.y + c.height <= s.y + s.height + 0.5 && c.x >= s.x && c.x + c.width <= s.x + s.width + 0.5, `${what}: ${JSON.stringify([c, s])}`); const [w, h] = ratio.split(":"); near(c.width / c.height, w / h, 0.02);
   }
 });
-test("no button of the toolbar covers another one, at any width, in both languages", async () => {
+test("no button of the toolbar covers another one, at any width, in both languages, also with wider letters", async () => {
   const { page } = await start("rgb.$"), covered = [];
-  for (const language of ["en", "zh"]) {
+  for (const [language, letters] of [["en", "0"], ["zh", "0"], ["en", "0.6px"], ["zh", "0.6px"]]) { // each computer has other fonts
+    await page.evaluate((space) => { document.querySelector("#tools").style.letterSpacing = space; for (const b of document.querySelectorAll("#tools button")) b.style.letterSpacing = space; }, letters);
     for (let width = 910; width <= 1930; width += 15) {
       await page.setViewportSize({ width, height: 860 });
       covered.push(...await page.evaluate(([w, l]) => {
         const all = [...document.querySelectorAll("#tools button, #time, #zoom")].map((x) => [x.id, x.getBoundingClientRect()]).filter(([, b]) => b.width > 1).sort(([, a], [, b]) => a.left - b.left);
-        return all.slice(1).flatMap(([id, b], i) => (b.left < all[i][1].right - 0.5 ? [`${l} ${w}: ${id} on ${all[i][0]}`] : []));
-      }, [width, language]));
+        if (all.at(-1)[1].right > innerWidth) return [`${l} ${w}: ${all.at(-1)[0]} is outside`]; return all.slice(1).flatMap(([id, b], i) => (b.left < all[i][1].right - 0.5 ? [`${l} ${w}: ${id} on ${all[i][0]}`] : []));
+      }, [width, `${language} ${letters}`]));
     }
     await page.setViewportSize({ width: 1280, height: 860 }); await page.click("#language");
   }
