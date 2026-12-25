@@ -88,6 +88,20 @@ test("the picture stays inside its area in every shape and window", async () => 
     assert.ok(c.y >= s.y && c.y + c.height <= s.y + s.height + 0.5 && c.x >= s.x && c.x + c.width <= s.x + s.width + 0.5, `${what}: ${JSON.stringify([c, s])}`); const [w, h] = ratio.split(":"); near(c.width / c.height, w / h, 0.02);
   }
 });
+test("no button of the toolbar covers another one, at any width, in both languages", async () => {
+  const { page } = await start("rgb.$"), covered = [];
+  for (const language of ["en", "zh"]) {
+    for (let width = 910; width <= 1930; width += 15) {
+      await page.setViewportSize({ width, height: 860 });
+      covered.push(...await page.evaluate(([w, l]) => {
+        const all = [...document.querySelectorAll("#tools button, #time, #zoom")].map((x) => [x.id, x.getBoundingClientRect()]).filter(([, b]) => b.width > 1).sort(([, a], [, b]) => a.left - b.left);
+        return all.slice(1).flatMap(([id, b], i) => (b.left < all[i][1].right - 0.5 ? [`${l} ${w}: ${id} on ${all[i][0]}`] : []));
+      }, [width, language]));
+    }
+    await page.setViewportSize({ width: 1280, height: 860 }); await page.click("#language");
+  }
+  assert.deepEqual(covered, []);
+});
 test("every step of an AI has a name for the person, in both languages", async () => {
   const { page } = await start("rgb.$"), names = await page.evaluate(() => window.cutpage.tools.map((x) => x.name)), text = readFileSync("src/text.js", "utf8"), agent = readFileSync("src/agent.js", "utf8");
   for (const name of names) if (name !== "export" && !agent.includes(`name: "${name}", read: true`)) assert.match(text, new RegExp(`\\b${name}: \\["[^"]+", "[^"]+"\\]`), name);

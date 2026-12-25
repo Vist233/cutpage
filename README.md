@@ -7,7 +7,7 @@ No install. No account. No upload. No watermark. 780 KB.
 
 English | [简体中文](README.zh-CN.md)
 
-<a href="https://cutpage.zhangyvjing.com/about/"><img src="docs/editor-en.png" width="900" alt="cutpage after an AI cut a 15-minute tour of the space station to 30 seconds: its steps are listed on the right, its clips on the timeline are orange"></a>
+<a href="https://cutpage.zhangyvjing.com/about/"><img src="docs/editor-en.png" width="900" alt="cutpage after an AI cut the Moon video: its steps are listed on the right, on the timeline its clips are orange, and the one with the lock is what the person fixed"></a>
 </div>
 
 ## Start
