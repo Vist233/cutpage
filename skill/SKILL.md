@@ -27,7 +27,7 @@ curl -s localhost:4142/stop -d '{}'
 `FOLDER/TOOLS.md`, written at the start, lists all tools with their fields; `cutpage.run(name, input)` there is a step here. Pictures from `look` are saved; their path comes back: **open them**, you cannot edit what you have not seen. An export lands in FOLDER.
 No two studios on one folder.
 
-**Slow steps.** `transcribe` took a third of the length of the film on 8 cloud cores, and your next steps wait for it; `export` about as long as the video. Start such a `curl` in the background with its answer in a file, one step at a time, and do not send it again: it goes on even when your `curl` has given up. `/picture` shows how far it is.
+**Slow steps.** `transcribe` took a third of the length of the film on 8 cloud cores; your own next steps wait for it, those of others do not; `export` about as long as the video. Start such a `curl` in the background with its answer in a file, one step at a time, and do not send it again: it goes on even when your `curl` has given up. `/picture` shows how far it is.
 
 ## Work in this order
 

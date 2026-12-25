@@ -36,8 +36,9 @@ The Archivist writes `sources.md`, one line for each file: title, year, maker, a
 ## Working at the same time
 - Before a change: `get_project`. Ids and times may be new, another one has worked.
 - `undo` is off for a team. Correct with a new step.
-- Work on a file alone (`look`, `find_scenes`, `transcribe` with `file`) keeps nobody else waiting: do it while others cut. Your own next step waits for it.
-- The edit is changed by one at a time; your step waits its turn. Steps that belong together go into one letter.
+- Looking keeps nobody waiting (`look`, `check`, `listen`, `transcribe`, `export`): it works on the edit as it was when you asked. Only your own next step waits for it.
+- The edit is changed by one at a time; your step waits its turn, and for a person who is just dragging or typing.
+- `go_to` and `play` show something to whoever watches. They are refused while a person works, and `go_to` right after another agent showed something. You never need them for your own work. Steps that belong together go into one letter.
 - `save` after each stage and keep a copy: `edit-rough.json`, `edit-locked.json`.
 - Speak to each other in short messages with a time: "0:42 the text covers her face".
 

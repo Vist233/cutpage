@@ -40,7 +40,7 @@ test("a voice is recorded and laid where the playhead was", async () => {
 
 test("no microphone: said, and nothing changes", async () => {
   const context = await newContext(); await context.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("no", "NotAllowedError")); });
-  const { page } = await visit(context); await add(page, "rgb.$"); await page.click("#record"); await page.getByText("No microphone, or it is not allowed.").waitFor(); assert.equal(await page.locator("#record").innerText(), "Record voice"); assert.equal(await items(page, "music"), 0);
+  const { page } = await visit(context); await add(page, "rgb.$"); await page.click("#record"); await page.getByText("No access to a microphone.").waitFor(); assert.equal(await page.locator("#record").innerText(), "Record voice"); assert.equal(await items(page, "music"), 0);
 });
 
 test("copy and trim, each undone in one step", async () => {
@@ -69,7 +69,7 @@ test("fifty cuts, every second piece removed", async () => {
 });
 
 test("a video without sound: no pauses to look for, export without a sound track", async () => {
-  const { page, errors } = await start("mute.$"); await page.click("#silence"); await page.locator("dialog button.main").click(); await page.getByText("There is no sound to look at.").waitFor(); await page.getByRole("button", { name: "Cancel" }).click();
+  const { page, errors } = await start("mute.$"); await page.click("#silence"); await page.locator("dialog button.main").click(); await page.getByText("There is no sound.").waitFor(); await page.getByRole("button", { name: "Cancel" }).click();
   assert.equal(await page.locator("#side").getByLabel("Volume", { exact: true }).count(), 0); const out = await exported(page, "mute"); assert.equal(out.audio, undefined); assert.deepEqual(errors, []);
 });
 

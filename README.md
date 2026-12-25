@@ -26,7 +26,7 @@ It also works without the internet (only the speech recogniser has to be downloa
 2. Start your AI in that folder. Any agent that can read and write files will do: no plug-in and no server.
 3. Click *Edit with AI*, copy the text, and give it to your AI.
 
-**You** put clips in order, cut roughly, and say what you want: for the whole video, for one clip, or for one moment (*Note here*). *Leave as it is*, *No sound* and *Only between* are fixed: cutpage refuses any step of the AI that breaks them.
+**You** put clips in order, cut roughly, and say what you want: for the whole video, for one clip, or for one moment (*Note here*). *Keep as is*, *Mute* and *Only between* are fixed: cutpage refuses any step of the AI that breaks them.
 
 **The AI** does the fine work, and you see each change at once. It can
 - see the video and the raw files, read what is said with the time of each word, find pauses, scenes and the beat of music;
@@ -35,11 +35,11 @@ It also works without the internet (only the speech recogniser has to be downloa
 
 **You talk in the page.** When the AI has finished or is unsure, it says so beside the video and waits. Answer in a sentence and press Enter; choose a clip first, and it knows what "this" is. A page cannot start a program, so the AI has to be waiting: `HOW.md` tells it to.
 
-**Several AIs at once** can work on one edit, each with its own name, colour and pointer. (Tested with programs that play the AIs, not yet with a real team.)
+**Several AIs at once** can work on one edit, each with its own name, colour and pointer. The page stays yours: they look at the edit without moving your playhead, your playback, your choice or your scrolling, and their changes wait while you drag or type. (Tested with programs that play the AIs, not yet with a real team.)
 
 **A skill for agents** is in [`skill/`](skill/SKILL.md): how to edit well with cutpage, how five agents share one film, and a small program that opens cutpage in Chrome, takes steps over HTTP and films the page. Copy the folder to where your agent keeps its skills, in Claude Code `.claude/skills/cutpage`. With it, an agent that had never seen cutpage made a 48-second film from archive footage.
 
-**Then you judge.** *What the AI did* lists every step with its picture. Click one to go there, take it back, or say *Looks good*. On the timeline, orange is the AI's work and black is what you fixed.
+**Then you judge.** *AI edits* lists every step with its picture. Click one to go there, take it back, or say *Keep*. On the timeline, orange is the AI's work and black is what you fixed.
 
 How it works: the edit is `cutpage.json` in your folder. The AI writes its steps into `cutpage-ai/do.json` and reads the answer from `cutpage-ai/done.json`; `cutpage-ai/HOW.md` explains all 28 tools to it. Keep the tab open, it may be in the background.
 

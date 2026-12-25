@@ -10,7 +10,7 @@ const drag = async (page, selector, by, from = 0.5) => { const b = await boxOf(p
 
 test("a picture on top: moved in time, resized, seen only while it lasts", async () => {
   const { page, errors } = await start("rgb.$", "white.png");
-  await pressSide(page, "Lay over the others"); assert.equal(await length(page), 6);
+  await pressSide(page, "Lay on top"); assert.equal(await length(page), 6);
   assert.equal(await page.locator("#clips .item").count(), 1); assert.equal(await page.locator("#overlays .item").count(), 1);
   const clip = await boxOf(page, "#clips .item"), over = await boxOf(page, "#overlays .item");
   await drag(page, "#overlays .item", clip.x - over.x + clip.width / 6);
@@ -22,7 +22,7 @@ test("a picture on top: moved in time, resized, seen only while it lasts", async
 
 test("a video on top is heard, can be dragged in the picture, and goes back into the row", async () => {
   const { page, errors } = await start("mute.$", "rgb.$");
-  await pressSide(page, "Lay over the others"); assert.equal(await length(page), 2);
+  await pressSide(page, "Lay on top"); assert.equal(await length(page), 2);
   const clip = await boxOf(page, "#clips .item"), over = await boxOf(page, "#overlays .item"); await drag(page, "#overlays .item", clip.x - over.x);
   await seek(page, 1); await page.waitForTimeout(500);
   const box = await boxOf(page, "#preview"), at = (a, b) => [box.x + box.width * a, box.y + box.height * b];
@@ -56,7 +56,7 @@ test("colours", async () => {
 
 test("the picture at the playhead is saved as PNG", async () => {
   const { page, errors } = await start("rgb.$"); await seek(page, 3); await page.click("#export"); await page.locator("dialog").getByLabel("Size").selectOption("1080");
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Save this picture/ }).click()]), path = await download.path();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Save this frame/ }).click()]), path = await download.path();
   assert.match(download.suggestedFilename(), /^rgb-0m0(2\.9|3\.\d)s\.png$/); const bytes = readFileSync(path); assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1920, 1080]);
   const copy = join(tmpdir(), `cutpage-still-${process.pid}.png`); writeFileSync(copy, bytes); assert.equal(color(copy, 0), "green"); assert.deepEqual(errors, []);
 });

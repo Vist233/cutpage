@@ -23,7 +23,6 @@ function el(tag, props = {}, ...children) {
 function name(node, picture, text) { node.replaceChildren(icon(picture), el("span", {}, text)); if (node.matches(".bare, .may")) node.title = text; }
 // A phone: one screen without scrolling, the playhead stands still in the middle, and the timeline moves under it.
 const phone = matchMedia("(max-width: 900px), (max-height: 500px) and (pointer: coarse)"), finger = matchMedia("(pointer: coarse)");
-const MESSAGE_STAYS = 3000; // milliseconds
 const PREVIEW_HEIGHT = 540, AHEAD = 1.5, HISTORY = 200, NO_SOUND = 1000, EDGE = 9, BIG_FILE = 900e6;
 let project = emptyProject(), selected = null, now = 0, playing = null, zoom = 0;
 const media = new Map(), readers = new Map(), past = [], future = [], canvas = $("preview"), paint = canvas.getContext("2d", { alpha: false });
@@ -72,7 +71,7 @@ function keepInFolder(text) {
   saving = saving.then(async () => { if (!folder || text === kept || text !== JSON.stringify(project)) return; if (await folder.save(writeEdit(project, rev + 1))) { rev++; kept = text; } }).catch(complain);
   return saving;
 }
-function empty() { stop(); unwatch?.(); unwatch = folder = null; project = emptyProject(); selected = null; now = 0; past.length = future.length = steps.length = 0; fresh.clear(); media.clear(); kept = JSON.stringify(project); }
+function empty() { stop(); outside = null; unwatch?.(); unwatch = folder = null; project = emptyProject(); selected = null; now = 0; past.length = future.length = steps.length = 0; fresh.clear(); media.clear(); kept = JSON.stringify(project); }
 async function closeFolder() { await keep(); empty(); before = null; await store?.folder(null).catch(report); refresh(); drawFiles(); }
 async function chooseFolder() {
   let handle;
@@ -99,32 +98,37 @@ async function look() {
   const here = folder;
   try {
     await saving; const text = await here.changed();
-    if (text !== null && folder === here) await take(text);
-    if (++looks % FILES_EVERY === 0) await newFiles(await here.list());
-    for (const who of await here.writers()) if (!answering.has(who)) { const letter = await here.letter(who); if (letter) { answering.add(who); answer(here, letter, who).catch(report).finally(() => answering.delete(who)); } }
+    if (text !== null && folder === here) outside = { text, was: outside?.was ?? (kept || JSON.stringify(project)) };
+    if (outside && folder === here && !busyHand()) await take(here, outside);
+    if (++looks % FILES_EVERY === 0) { const list = await here.list(); if (folder === here) await newFiles(list); }
+    for (const who of await here.writers()) if (folder === here && !answering.has(who)) { const letter = await here.letter(who); if (letter && folder === here) { answering.add(who); answer(here, letter, who).catch(report).finally(() => answering.delete(who)); } }
   } catch (error) { if (folder === here) { empty(); refresh(); drawFiles(); say(t("folderGone")); } report(error); } finally { looking = false; }
 }
-async function take(text) {
-  await newFiles(await folder.list(), true);
+// An edit from outside waits for the hand of the person; letters are read meanwhile. `was`: the edit when it came, for what is changed until then counts more.
+let outside = null;
+async function take(here, { text, was }) {
+  await newFiles(await here.list(), true);
+  if (folder !== here || busyHand()) return;
+  outside = null;
   try {
     const read = readEdit(text, durations());
-    if (kept && JSON.stringify(project) !== kept) throw new Error("The person has changed the edit in this moment.");
+    if (JSON.stringify(project) !== was) throw new Error("The person or another AI has changed the edit in this moment.");
     if (read.rev !== null && read.rev !== rev) throw new Error(`The person or cutpage has changed the edit since you read it (rev is ${rev}, yours is ${read.rev}).`);
-    await step("file", () => change(() => { project = read.project; }));
+    step("file", () => change(() => { project = read.project; }));
     // The file stays as its writer left it, unless ids are missing.
     kept = idsAreThere(text) ? JSON.stringify(project) : "";
-    await folder.accepted();
-  } catch (error) { await folder.refuse(text, error.message); kept = ""; }
-  await keep();
+    await here.accepted();
+  } catch (error) { await here.refuse(text, error.message); if (folder === here) kept = ""; }
+  if (folder === here) await keep();
 }
 const idsAreThere = (text) => { const raw = JSON.parse(text); return ["clips", "overlays", "texts", "music"].every((track) => (raw[track] || []).every((x) => x.id)); };
 // Two looks have to agree, because a file that is still being copied grows.
 async function newFiles(list, now = false) {
   const text = listOf(list), steady = text === pending || now; pending = text;
   if (!steady || text === known) return;
-  known = text;
+  known = text; const here = folder;
   for (const { file } of list) if (!media.has(file.name)) { try { await prepare(file, file.name, true); } catch (error) { report(error); } }
-  drawFiles(); refresh();
+  handFree().then(() => { if (folder === here) { drawFiles(); quietly(refresh); } });
 }
 async function answer(here, letter, who) {
   if (letter.error) return here.answer({ error: letter.error }, who);
@@ -154,19 +158,36 @@ async function writeDown(m, { language, size = "quick", again }) {
   await folder?.picture(wordFile(m), JSON.stringify({ seconds: m.duration, words: m.words }));
 }
 
+// The person's hand. While they hold something, type, or have a list open, the changes of agents wait; and for a while after it nobody moves their view.
+const TYPES = 1200, RESTS = 10_000, FREE = 60, LIST_OPEN = 10_000; // milliseconds
+const LISTS = "#side select, #side [type=color]"; let holds = false, composes = null, list = null, typed = -Infinity, touchedAt = -Infinity;
+const texty = (node) => node.matches?.("textarea, input:not([type=range], [type=file], [type=color])"), since = (moment) => performance.now() - moment;
+for (const kind of ["pointerdown", "keydown", "wheel", "input"]) addEventListener(kind, (e) => { if (e.target.type === "file") return; touchedAt = performance.now(); autoPicked = null; if (kind === "pointerdown") { holds = true; list = e.target.matches?.(LISTS) ? e.target : null; } if (kind === "keydown" && ["Escape", "Enter", "Tab"].includes(e.key)) list = null; if (kind !== "pointerdown" && kind !== "wheel" && texty(e.target)) typed = touchedAt; }, { capture: true, passive: true });
+for (const kind of ["pointerup", "pointercancel", "blur"]) addEventListener(kind, (e) => { if (kind === "blur" && e.target !== window) return; if (holds) touchedAt = performance.now(); holds = false; }, true);
+addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !e.buttons) holds = false; }, true);
+for (const kind of ["compositionstart", "compositionend"]) addEventListener(kind, (e) => { composes = kind === "compositionstart" ? e.target : null; }, true);
+for (const kind of ["change", "focusout"]) addEventListener(kind, (e) => { if (e.target === list) list = null; }, true);
+// A field that was left or drawn anew while a word was composed in it never says that the word has ended.
+const busyHand = () => holds || (composes?.isConnected && composes === document.activeElement) || since(typed) < TYPES || (list?.isConnected && since(touchedAt) < LIST_OPEN);
+async function handFree() { while (busyHand()) await new Promise((r) => setTimeout(r, FREE)); }
+const rests = () => !busyHand() && since(touchedAt) > RESTS;
+let autoPicked = null; // an item the page has selected by itself, when it was added
+
 // What an AI did: a list to look at, to jump to and to take back. A step that breaks a decision of the person is undone at once.
 const steps = [], fresh = new Set();
-let byAI = 0;
-async function step(name, action, who = "") {
+let byAI = false;
+function quietly(action) { const was = byAI; byAI = true; try { return action(); } finally { byAI = was; } }
+// The action is one moment, without waiting inside: so nothing the person does can fall into it.
+function step(name, action, who = "") {
   const was = JSON.stringify(project), old = [[...past], [...future]];
-  byAI++;
+  byAI = true;
   try {
-    const result = await action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
-    if (why) { stop(); project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
+    const result = action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
+    if (why) { project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
     const what = changes(JSON.parse(was), project);
-    if (what) { const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: [who, aboutStep(JSON.parse(was), what.ids, about)].filter(Boolean).join(" · "), who, was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (!document.activeElement.matches("textarea, input")) selected = null; refresh(); }
+    if (what) { const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: [who, aboutStep(JSON.parse(was), what.ids, about)].filter(Boolean).join(" · "), who, was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (selected === autoPicked) selected = null; refresh(); }
     return result;
-  } finally { byAI--; }
+  } finally { byAI = false; }
 }
 // Which item a step was about, and by how much the video got shorter or longer.
 function aboutStep(was, ids, kinds) {
@@ -187,24 +208,24 @@ function aiDialog() {
 // Changing the edit
 
 function remember() { past.push(JSON.stringify(project)); if (past.length > HISTORY) past.shift(); future.length = 0; }
-function change(action) { stop(); remember(); const result = action(); refresh(); return result; }
-function travel(from, to) { if (!from.length) return; stop(); to.push(JSON.stringify(project)); project = JSON.parse(from.pop()); refresh(); }
+function change(action) { if (!byAI) stop(); remember(); const result = action(); refresh(); return result; }
+function travel(from, to) { if (!from.length) return; if (!byAI) stop(); to.push(JSON.stringify(project)); project = JSON.parse(from.pop()); refresh(); }
 const find = (id) => { for (const track of ["clips", "overlays", "texts", "music"]) { const item = project[track].find((x) => x.id === id); if (item) return { track, item }; } return null; };
 function refresh() {
   if (selected && !find(selected)) selected = null;
-  const used = new Set([...project.clips, ...project.overlays].map((c) => c.id));
+  const used = new Set([project, playing?.cut].flatMap((p) => (p ? [...p.clips, ...p.overlays] : [])).map((c) => c.id));
   for (const [id, r] of readers) if (!used.has(id)) { r.close(); readers.delete(id); }
   if (!byAI) widen(project);
   for (const x of [...project.clips, ...project.overlays, ...project.music]) hear(media.get(x.media));
   now = Math.min(now, total(project));
-  const [w, h] = sizeFor(project.ratio, PREVIEW_HEIGHT);
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  if (!playing) fit();
   $("empty").hidden = media.size > 0;
   labels(); drawTimeline(); drawSide(); drawButtons(); show();
 }
 
 // Preview
 
+function fit() { const [w, h] = sizeFor(project.ratio, PREVIEW_HEIGHT); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } }
 function reader(clip) { if (!readers.has(clip.id)) readers.set(clip.id, new FrameReader(media.get(clip.media), 1280)); return readers.get(clip.id); }
 let showing = false, wanted = false;
 // Draws the picture at `now`. While one is being read, only the newest wish is kept.
@@ -215,13 +236,14 @@ async function show() {
   while (wanted && !playing) { wanted = false; await Promise.all(picturesAt(project, now).map((p) => reader(p.item).seek(p.time).catch(report))); drawMoment(paint, project, now, reader); }
   showing = false;
 }
-async function play() {
-  const length = total(project);
+// Plays the edit as it is now; what agents change meanwhile is seen after it. `by`: the agent that began it.
+async function play(by = null) {
+  const cut = structuredClone(project), length = total(cut);
   if (playing || !length) return;
   if (now >= length - 0.03) now = 0;
-  const context = new AudioContext(), mine = playing = { context, from: now, busy: new Set() };
+  const context = new AudioContext(), mine = playing = { context, cut, by, from: now, busy: new Set() };
   drawButtons();
-  await Promise.race([context.resume(), new Promise((r) => setTimeout(r, NO_SOUND))]);
+  await Promise.race([context.resume().catch(() => {}), new Promise((r) => setTimeout(r, NO_SOUND))]);
   if (playing !== mine) return;
   const zero = context.currentTime + 0.12, first = context.currentTime, begun = performance.now();
   let mute = false; // a computer without a sound device: its audio clock stands still, so the picture follows the ordinary clock
@@ -231,7 +253,7 @@ async function play() {
     return mute ? wall - NO_SOUND / 1000 : context.currentTime - zero;
   };
   const wait = async (plays) => { while (playing === mine && plays > context.currentTime + AHEAD) await new Promise((r) => setTimeout(r, 120)); return playing === mine; };
-  for (const piece of soundPieces(project, media)) (async () => {
+  for (const piece of soundPieces(cut, media)) (async () => {
     if (await wait(zero + piece.at - mine.from)) await placeSound(context, context.destination, piece, mine.from, length, zero, wait);
   })().catch(report);
   const pull = ({ item: { id }, item, time }) => { if (mine.busy.has(id)) return; mine.busy.add(id); reader(item).seek(time).catch(report).finally(() => mine.busy.delete(id)); };
@@ -239,17 +261,26 @@ async function play() {
     if (playing !== mine) return;
     now = Math.max(mine.from, mine.from + elapsed());
     if (now >= length) { now = length; stop(); return; }
-    const seen = picturesAt(project, now), soon = [...layout(project.clips).map((p) => ({ item: p.clip, at: p.at })), ...project.overlays.map((item) => ({ item, at: item.at }))].filter((p) => p.at > now && p.at < now + 1);
+    const seen = picturesAt(cut, now), soon = [...layout(cut.clips).map((p) => ({ item: p.clip, at: p.at })), ...cut.overlays.map((item) => ({ item, at: item.at }))].filter((p) => p.at > now && p.at < now + 1);
     seen.forEach(pull);
     for (const { item } of soon) if (!readers.has(item.id)) pull({ item, time: item.start });
     const wantedNow = new Set([...seen, ...soon].map((p) => p.item.id));
     for (const [id, r] of readers) if (!wantedNow.has(id) && !mine.busy.has(id)) { r.close(); readers.delete(id); }
-    drawMoment(paint, project, now, (clip) => readers.get(clip.id)); drawHead(true);
+    drawMoment(paint, cut, now, (clip) => readers.get(clip.id)); drawHead(true);
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }
-function stop() { if (!playing) return; playing.context.close(); playing = null; drawButtons(); show(); }
+// The same picture in the edit as it is now, when agents have changed it during the playback.
+function sameMoment(cut, time) {
+  const was = clipAt(cut.clips, time); if (!was || JSON.stringify(cut) === JSON.stringify(project)) return time;
+  const second = was.clip.start + (time - was.at) * was.clip.speed, far = (p) => (p.clip.id === was.clip.id ? -1 : Math.abs(p.at - time));
+  const there = layout(project.clips).filter((p) => p.clip.media === was.clip.media && second >= p.clip.start - 0.001 && second <= p.clip.end + 0.001).sort((a, b) => far(a) - far(b))[0];
+  return there ? there.at + (second - there.clip.start) / there.clip.speed : time;
+}
+function stop() { if (!playing) return; const { cut } = playing; playing.context.close(); playing = null; now = Math.min(sameMoment(cut, now), total(project)); fit(); drawButtons(); show(); }
+// From the picture that is seen: stopping comes first, because it may put `now` elsewhere.
+function goFrom(where) { const again = Boolean(playing); stop(); const to = where(); if (to !== undefined) goTo(to); if (again) play(); }
 function goTo(time) { const again = Boolean(playing); stop(); now = Math.min(Math.max(0, time), total(project)); show(); if (again) play(); }
 
 // Files
@@ -257,9 +288,11 @@ function goTo(time) { const again = Boolean(playing); stop(); now = Math.min(Mat
 let messageTimer;
 function say(text) { $("message").textContent = text; $("message").hidden = false; clearTimeout(messageTimer); messageTimer = setTimeout(() => { $("message").hidden = true; }, 6000); }
 function report(error) { console.warn(error); }
-function hear(m) { m.listening ??= loadLevels(m, () => { drawFiles(); drawTimeline(); }).catch(report); }
+function hear(m) { m.listening ??= loadLevels(m, () => { handUp().then(() => { drawFiles(); drawTimeline(); }); }).catch(report); }
+// What is under a pressed button must not be drawn anew, or the press is lost.
+async function handUp() { while (holds) await new Promise((r) => setTimeout(r, FREE)); }
 async function prepare(file, id) {
-  const m = await openMedia(file, id), changed = () => { drawFiles(); drawTimeline(); };
+  const m = await openMedia(file, id), changed = () => { handUp().then(() => { drawFiles(); drawTimeline(); }); };
   media.set(m.id, m);
   loadThumbs(m, changed).catch(report);
   return m;
@@ -292,7 +325,7 @@ function place(m, voiceAt) {
     const id = newId();
     if (m.kind === "audio") project.music.push({ id, media: m.id, ...FADES, at: voiceAt ?? (project.clips.length ? 0 : Math.max(0, ...project.music.map((x) => x.at + x.end - x.start))), start: 0, end: m.duration, volume: voiceAt === undefined && project.clips.length ? 0.4 : 1 });
     else project.clips.push({ id, media: m.id, start: 0, end: m.firstLength, speed: 1, volume: 1, fit: "contain", ...LOOK });
-    selected = id;
+    selected = autoPicked = id;
   });
 }
 // On a phone the tools of the page move to where a thumb reaches them; the panel takes the place of the timeline while it is open.
@@ -330,12 +363,12 @@ function noteHere() { change(() => { project.notes.push({ id: newId(), at: now, 
 function drawNotes() {
   let first = true;
   return project.notes.map((n) => el("div", { className: "note" }, el("div", { className: "row" }, el("button", { className: "plain", onclick: () => goTo(n.at) }, icon("note"), el("time", {}, stamp(n.at))), el("span", { className: "space" }), el("button", { className: "plain", ariaLabel: t("remove"), onclick: () => change(() => { project.notes = project.notes.filter((x) => x.id !== n.id); }) }, icon("close"))),
-    el("textarea", { rows: 2, value: n.text, ariaLabel: `${t("noteHere")} ${stamp(n.at)}`, placeholder: t("noteTimeExample"), oninput: (e) => { if (first) { remember(); first = false; } project.notes.find((x) => x.id === n.id).text = e.target.value; drawButtons(); }, onblur: () => { first = true; } })));
+    el("textarea", { "data-key": `note-${n.id}`, rows: 2, value: n.text, ariaLabel: `${t("noteHere")} ${stamp(n.at)}`, placeholder: t("noteTimeExample"), oninput: (e) => { if (first) { remember(); first = false; } project.notes.find((x) => x.id === n.id).text = e.target.value; drawButtons(); }, onblur: () => { first = true; } })));
 }
 // A change that may turn out to be none leaves no trace in the history.
 function attempt(action) { const later = [...future], was = JSON.stringify(project); change(action); if (JSON.stringify(project) !== was) return; past.pop(); future.push(...later); drawButtons(); }
 function cut(track, id, time) { attempt(() => { selected = cutItem(project, track, id, time) || selected; }); }
-function splitHere() { const at = find(selected); if (at && at.track !== "clips") cut(at.track, selected, now); else cut("clips", null, now); }
+function splitHere() { stop(); const at = find(selected); if (at && at.track !== "clips") cut(at.track, selected, now); else cut("clips", null, now); }
 function away(side) {
   const at = find(selected), free = at && at.track !== "clips" ? at : null;
   attempt(() => { const to = cutAway(project, side, now, free, (x) => media.get(x.media).duration); if (to === null) return; now = to; if (!free) selected = clipAt(project.clips, side === "left" ? now : now - 0.01)?.clip.id ?? null; });
@@ -344,7 +377,7 @@ function away(side) {
 let blade = false, rest = null; // rest: where the playhead was before the mouse came with the blade
 function hold(on) { blade = on && !phone.matches; rest = null; document.body.classList.toggle("blade", blade); $("select").ariaPressed = String(!blade); $("blade").ariaPressed = String(blade); }
 const timeAt = (x) => Math.min(total(project), Math.max(0, (x - $("lanes").getBoundingClientRect().left - pad) / scale));
-function nextCut(way) { const all = [0, ...layout(project.clips).map((p) => p.at + p.length), ...project.notes.map((n) => n.at)].sort((a, b) => a - b), to = way > 0 ? all.find((x) => x > now + 0.02) : all.findLast((x) => x < now - 0.02); if (to !== undefined) goTo(to); }
+function nextCut(way) { goFrom(() => { const all = [0, ...layout(project.clips).map((p) => p.at + p.length), ...project.notes.map((n) => n.at)].sort((a, b) => a - b), to = way > 0 ? all.find((x) => x > now + 0.02) : all.findLast((x) => x < now - 0.02); return to; }); }
 function magnify(by) { $("zoom").value = zoom = by ? Math.min(100, Math.max(0, zoom + by)) : 0; $("zoom").oninput({ target: $("zoom") }); }
 function copySelected() { const at = find(selected); if (at) change(() => { selected = duplicate(project, at.track, selected); }); }
 function removeSelected() { if (selected) change(() => remove(project, selected)); }
@@ -409,7 +442,7 @@ function drawTimeline() {
 let sliding = false, holding = false; // a finger moves the timeline, or holds an item of it
 function drawHead(follow = false) {
   const x = pad + now * scale, box = $("scroll");
-  $("head").style.left = `${x - 1}px`; $("time").textContent = `${stamp(now)} / ${stamp(total(project))}`;
+  $("head").style.left = `${x - 1}px`; $("time").textContent = `${stamp(now)} / ${stamp(total(playing?.cut ?? project))}`;
   if (phone.matches) { if (!sliding && !holding && box.clientWidth && Math.abs(box.scrollLeft - now * scale) > 1) box.scrollLeft = now * scale; return; }
   if (follow && (x > box.scrollLeft + box.clientWidth - 40 || x < box.scrollLeft)) box.scrollLeft = x - 80;
 }
@@ -443,13 +476,21 @@ function drawOverview(box) {
   let first = true;
   const back = grouped().reverse().slice(0, 40);
   // With steps to judge, judging is the work now, so they come first.
-  box.replaceChildren(...[steps.length ? el("div", { id: "steps" }, el("h2", { className: "who ai" }, t("stepsByAI"), el("small", {}, `${stamp(total(JSON.parse(steps[0].was)))} → ${stamp(total(project))}`)), el("p", { className: "soft" }, t("stepsText")), el("ol", {}, back.flatMap(drawStep)),
+  box.replaceChildren(...[steps.length ? el("div", { id: "steps" }, el("h2", { className: "who ai" }, t("stepsByAI"), el("small", {}, `${stamp(total(JSON.parse(steps[0].was)))} → ${stamp(total(project))}`)), el("ol", {}, back.flatMap(drawStep)),
       el("div", { className: "row" }, el("button", { onclick: () => takeBack(0) }, t("takeBackAll")), el("button", { className: "main", onclick: seen }, t("fine")))) : null,
     el("h2", { className: "who" }, t("youDecide")), media.size ? el("label", {}, el("span", {}, t("wish")), el("textarea", { id: "wish", rows: 3, value: project.wish, placeholder: t("wishExample"), oninput: (e) => { if (first) { remember(); first = false; } project.wish = e.target.value; drawButtons(); }, onblur: () => { first = true; } })) : null, drawDecided(), ...drawNotes(),
     project.clips.length && !steps.length ? el("p", { className: "soft" }, t("nothing")) : null].filter(Boolean));
 }
 const opened = new Set(); // parts of the side panel that are unfolded
+// After a change by an agent the person finds the field, the cursor and the place where they were.
 function drawSide() {
+  const box = $("side"), was = byAI && box.contains(document.activeElement) && document.activeElement, key = was && (was.dataset.key || was.id), caret = was && was.matches("textarea") ? [was.selectionStart, was.selectionEnd] : null, places = byAI ? [box, $("right")].map((x) => [x, x.scrollTop]) : [];
+  fillSide();
+  const again = key && [...box.querySelectorAll("[data-key], [id]")].find((x) => (x.dataset.key || x.id) === key);
+  if (again && again !== was) { again.focus({ preventScroll: true }); if (caret) again.setSelectionRange(...caret); }
+  for (const [x, top] of places) x.scrollTop = top;
+}
+function fillSide() {
   const found = selected && find(selected), box = $("side");
   if (!found) return drawOverview(box);
   const { item, track } = found;
@@ -458,10 +499,11 @@ function drawSide() {
   const slider = (label, key, format, [min, max, step] = LIMITS[key]) => { const value = el("span", {}, format(item[key])); return el("label", {}, el("span", {}, t(label), value), el("input", { type: "range", min, max, step, value: item[key], "data-key": key, ariaLabel: t(label), oninput: (e) => { set(key, Number(e.target.value)); value.textContent = format(item[key]); }, onchange: () => { first = true; } })); };
   const choice = (label, key, values) => el("label", {}, el("span", {}, t(label)), el("select", { "data-key": key, ariaLabel: t(label), onchange: (e) => { set(key, e.target.value); first = true; } }, values.map((v) => el("option", { value: v, selected: v === item[key] }, t(v)))));
   const press = (label, on, action, picture) => el("button", { ariaPressed: String(Boolean(on)), onclick: () => change(action) }, icon(picture), t(label));
-  const about = (title, text) => el("div", { className: "about" }, el("button", { className: "plain", title: t("backToAll"), ariaLabel: t("backToAll"), onclick: () => { selected = null; refresh(); } }, icon("back")), el("div", {}, el("h2", {}, t(title)), text ? el("p", { className: "soft" }, text) : null));
+  const about = (title, text) => el("div", { className: "about" }, el("button", { className: "plain", title: t("backToAll"), ariaLabel: t("backToAll"), onclick: () => { selected = null; refresh(); } }, icon("back"), steps.length ? el("small", { className: "count", title: t("stepsByAI") }, String(steps.length)) : null), el("div", {}, el("h2", {}, t(title)), text ? el("p", { className: "soft" }, text) : null));
   const mine = () => {
     const place = track === "clips" ? layout(project.clips).find((p) => p.clip === item) : { at: item.at, length: track === "texts" ? item.length : lengthOf(item) }, tenth = (v) => Math.round(v * 10) / 10;
-    const edge = (i) => el("input", { type: "number", min: 0, step: 0.1, value: item.between[i], ariaLabel: t(i ? "betweenTo" : "betweenFrom"), onchange: (e) => change(() => { const v = Math.max(0, Number(e.target.value) || 0); item.between = i ? [item.between[0], Math.max(v, item.between[0] + 0.1)] : [Math.min(v, item.between[1] - 0.1), item.between[1]]; }) });
+    const fits = (i, v) => Number.isFinite(v) && (i ? v >= item.between[0] + 0.1 : v >= 0 && v <= item.between[1] - 0.1);
+    const edge = (i) => el("input", { type: "number", min: 0, step: 0.1, value: item.between[i], "data-key": `between-${i}`, ariaLabel: t(i ? "betweenTo" : "betweenFrom"), oninput: (e) => { const v = e.target.value === "" ? NaN : Number(e.target.value); if (fits(i, v)) set("between", i ? [item.between[0], v] : [v, item.between[1]]); }, onchange: (e) => { const v = Math.max(0, Number(e.target.value) || 0); if (e.target.value === "" || !fits(i, v)) set("between", i ? [item.between[0], Math.max(v, item.between[0] + 0.1)] : [Math.min(v, item.between[1] - 0.1), item.between[1]]); first = true; widen(project); e.target.value = item.between[i]; drawTimeline(); } });
     return [el("div", { className: "decide" }, track !== "texts" && media.get(item.media).audio ? press("silent", item.silent, () => { item.silent = !item.silent; item.volume = item.silent ? 0 : 1; }, "mute") : null, press("keepIt", item.keep, () => { item.keep = !item.keep; }, "lock"), press("betweenIt", item.between, () => { item.between = item.between ? undefined : [Math.floor(place.at * 10) / 10, tenth(place.at + place.length + 0.05)]; }, "between")),
       item.between ? el("div", { className: "row edges" }, edge(0), "–", edge(1), t("seconds")) : null,
       el("label", {}, el("span", {}, t("note")), el("textarea", { "data-key": "note", rows: 2, value: item.note || "", ariaLabel: t("note"), placeholder: t("noteExample"), oninput: (e) => set("note", e.target.value), onchange: () => { first = true; } }))];
@@ -488,8 +530,8 @@ function drawSide() {
 
 function drag(event, move, end) {
   event.preventDefault();
-  const x = event.clientX, y = event.clientY, moved = (e) => move(e.clientX - x, e.clientY - y, e), up = () => { removeEventListener("pointermove", moved); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); end?.(); };
-  addEventListener("pointermove", moved); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  const x = event.clientX, y = event.clientY, moved = (e) => move(e.clientX - x, e.clientY - y, e), up = () => { removeEventListener("pointermove", moved); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); removeEventListener("blur", up); end?.(); };
+  addEventListener("blur", up); addEventListener("pointermove", moved); addEventListener("pointerup", up); addEventListener("pointercancel", up);
 }
 // A finger that goes down and up in one place. If it moves, the browser scrolls and nothing is pressed.
 function tap(event, action, held) {
@@ -503,7 +545,7 @@ function pick(item) { selected = item.id; stop(); drawTimeline(); drawSide(); dr
 // With a finger: a tap picks an item, its edges can then be pulled, and after a moment of holding it can be moved.
 function grab(event, item, track) {
   if (event.button) return;
-  if (blade) { const time = timeAt(event.clientX), act = () => { rest = null; now = time; cut(track, item.id, time); }; event.stopPropagation(); if (event.pointerType === "touch") tap(event, act); else act(); return; }
+  if (blade) { const time = timeAt(event.clientX), act = () => { rest = null; stop(); now = time; cut(track, item.id, time); }; event.stopPropagation(); if (event.pointerType === "touch") tap(event, act); else act(); return; }
   const node = event.currentTarget, box = node.getBoundingClientRect();
   if (event.pointerType !== "touch") return pull(event, item, track, box, EDGE);
   if (!event.isPrimary) return;
@@ -563,14 +605,16 @@ let spread = null;
 const between = ([a, b]) => Math.max(20, Math.abs(a.clientX - b.clientX));
 // The item under the finger is drawn anew while it moves, and a removed one tells the page nothing; so the listeners sit on it.
 $("scroll").addEventListener("touchstart", (e) => {
-  touched = down = true;
+  touched = down = true; beganAt = e.touches[0].clientX;
   if (!heard.has(e.target)) { heard.add(e.target); e.target.addEventListener("touchmove", fingers, { passive: false }); for (const name of ["touchend", "touchcancel"]) e.target.addEventListener(name, lifted); }
   if (phone.matches && e.touches.length === 2) { e.preventDefault(); spread = { from: between(e.touches), scale }; }
 }, { passive: false });
 const heard = new WeakSet();
 function lifted(e) { down = e.touches.length > 0; if (e.touches.length < 2) spread = null; }
+let beganAt = 0;
 function fingers(e) {
-  if (holding && e.cancelable) e.preventDefault();
+  // At the beginning a swipe to the right would make Chrome go back a page.
+  if (e.cancelable && (holding || ($("scroll").scrollLeft <= 0 && e.touches[0].clientX > beganAt))) e.preventDefault();
   if (!spread || e.touches.length !== 2) return;
   e.preventDefault(); pinched = Math.min(400, Math.max(0.5, (spread.scale * between(e.touches)) / spread.from)); drawTimeline(); pinched = scale;
 }
@@ -593,11 +637,11 @@ function carry(e, item, box) {
 function save(blob, name) { const a = el("a", { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000); }
 function dialog(...content) { $("dialog").replaceChildren(...content); if (!$("dialog").open) $("dialog").showModal(); }
 const closeButton = (label = "close") => el("button", { type: "button", onclick: () => $("dialog").close() }, t(label));
-async function cutPauses(targets, options) {
-  await Promise.all(targets.map((c) => media.get(c.media).listening));
-  const sum = { pauses: 0, seconds: 0 };
+// `ids`: the clips; all when missing. Their sound has to be heard before.
+function cutPauses(ids, options) {
+  const later = [...future], targets = project.clips.filter((c) => (!ids || ids.includes(c.id)) && media.get(c.media).audio), sum = { pauses: 0, seconds: 0 };
   change(() => { for (const c of targets) { const { levels } = media.get(c.media); if (!levels || !project.clips.includes(c)) continue; const r = cutSilence(project, c.id, levels, LEVEL_RATE, options); sum.pauses += r.pauses; sum.seconds += r.seconds; } });
-  if (!sum.pauses) { past.pop(); drawButtons(); }
+  if (!sum.pauses) { past.pop(); future.push(...later); drawButtons(); }
   say(sum.pauses ? `${sum.pauses} ${t("silenceDone")} ${sum.seconds.toFixed(1)} ${t("seconds")}` : t("silenceNone"));
   return sum;
 }
@@ -611,9 +655,7 @@ function silenceDialog() {
     const targets = project.clips.filter((c) => (find(selected)?.track === "clips" ? c.id === selected : true) && media.get(c.media).audio);
     if (!targets.length) { state.textContent = t("noSound"); return; }
     button.disabled = true; state.textContent = t("listening");
-    const cut = cutPauses(targets, quietOptions);
-    cut.finally(() => $("dialog").close());
-    await cut;
+    await listened(); cutPauses(targets.map((c) => c.id), quietOptions); $("dialog").close();
   } }, el("h2", {}, t("silence")), el("p", { className: "soft" }, t("silenceText")), slider("quiet", "quiet", 15, 45, 1, (v) => t(v > 30 ? "quietLow" : "quietHigh")), slider("shortest", "shortest", 0.2, 2, 0.1, seconds), slider("margin", "margin", 0, 0.5, 0.02, seconds), state, el("div", { className: "row" }, closeButton("cancel"), button)));
 }
 function exportDialog() {
@@ -627,25 +669,31 @@ function exportDialog() {
 }
 const videoName = () => (media.get(project.clips[0]?.media)?.name || "video").replace(/\.[^.]+$/, "");
 // `leaves`: the message at the end goes away by itself, because an AI cannot close it.
-async function runExport(height, rate, { name: wanted, leaves } = {}) {
+let exporting = null; // the export of an agent
+async function runExport(height, rate, { name: wanted, agent = false } = {}) {
+  if (agent && exporting) return { failed: "Another export is running; wait for it." };
+  const cut = structuredClone(project), control = new AbortController(); if (agent) exporting = control;
+  try { return await exportCut(cut, control, height, rate, wanted, agent); } finally { if (exporting === control) exporting = null; }
+}
+async function exportCut(project, control, height, rate, wanted, agent) {
   const name = wanted ?? `${videoName()}-cut`, what = JSON.stringify(project), [w, h] = sizeFor(project.ratio, height);
   let writable, place = null;
   if (folder) { try { const format = await chooseFormat(w, h, bitrateFor(w, h, rate)); place = await folder.finished(`${name}.${format?.ending ?? "mp4"}`); writable = place.writable; } catch (error) { report(error); return { failed: "The folder cannot be written to." }; } }
   else if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
-  const control = new AbortController(), bar = el("progress", { max: 1, value: 0 }), left = el("p", { className: "soft" }, t("working")), started = performance.now(), abort = () => control.abort();
-  $("dialog").addEventListener("close", abort);
-  dialog(el("div", { className: "body" }, el("h2", {}, t("exportTitle")), bar, left, el("div", { className: "row" }, closeButton("cancel"))));
-  const progress = (part) => { bar.value = part; if (part > 0.03) left.textContent = `${Math.round(part * 100)}% · ${stamp(((performance.now() - started) / 1000 / part) * (1 - part), false)} ${t("left")}`; };
+  const tell = agent ? () => {} : dialog, bar = el("progress", { max: 1, value: 0 }), left = el("p", { className: "soft" }, t("working")), started = performance.now(), abort = () => control.abort();
+  if (!agent) $("dialog").addEventListener("close", abort);
+  tell(el("div", { className: "body" }, el("h2", {}, t("exportTitle")), bar, left, el("div", { className: "row" }, closeButton("cancel"))));
+  let told = -Infinity; const progress = (part) => { bar.value = part; if (agent && since(told) > 500) { told = performance.now(); say(`${t("start")} · ${Math.round(part * 100)}%`); } if (part > 0.03) left.textContent = `${Math.round(part * 100)}% · ${stamp(((performance.now() - started) / 1000 / part) * (1 - part), false)} ${t("left")}`; };
   try {
-    const result = await exportVideo(structuredClone(project), media, { height, rate, writable, signal: control.signal, progress });
+    const result = await exportVideo(project, media, { height, rate, writable, signal: control.signal, progress });
     exported = what; if (!writable) save(result.blob, `${name}.${result.ending}`);
-    dialog(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), place ? el("p", {}, place.name) : null, el("p", { className: "soft" }, `${stamp(total(project))} · ${result.width}×${result.height} · ${rate} fps`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}.${result.ending}`) }, t("again")), closeButton())));
-    if (leaves) { const message = $("dialog").firstChild; setTimeout(() => { if ($("dialog").firstChild === message) $("dialog").close(); }, MESSAGE_STAYS); }
+    if (agent) say(`${t(writable ? "doneFile" : "done")} ${place?.name ?? ""}`);
+    tell(el("div", { className: "body" }, el("h2", {}, t(writable ? "doneFile" : "done")), place ? el("p", {}, place.name) : null, el("p", { className: "soft" }, `${stamp(total(project))} · ${result.width}×${result.height} · ${rate} fps`), result.audio === "opus" && result.ending === "mp4" ? el("p", { className: "soft" }, t("noAudioCodec")) : null, el("div", { className: "row" }, writable ? null : el("button", { onclick: () => save(result.blob, `${name}.${result.ending}`) }, t("again")), closeButton())));
     return { name: place?.name ?? `${name}.${result.ending}`, width: result.width, height: result.height, sound: result.audio };
   } catch (error) {
     await place?.remove();
     if (control.signal.aborted) return { failed: "The person cancelled the export." };
-    report(error); dialog(el("div", { className: "body" }, el("h2", {}, t("failed")), el("p", {}, error.message === "encoder" ? t("noEncoder") : error.message), el("div", { className: "row" }, closeButton())));
+    report(error); if (agent) say(t("failed")); tell(el("div", { className: "body" }, el("h2", {}, t("failed")), el("p", {}, error.message === "encoder" ? t("noEncoder") : error.message), el("div", { className: "row" }, closeButton())));
     return { failed: error.message === "encoder" ? "This browser cannot write video in this size. Try a smaller one." : error.message };
   } finally { $("dialog").removeEventListener("close", abort); }
 }
@@ -698,7 +746,7 @@ $("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("s
 $("scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); $("zoom").value = zoom = Math.min(100, Math.max(0, zoom - e.deltaY / 6)); $("zoom").oninput({ target: $("zoom") }); }, { passive: false });
 addEventListener("keydown", (e) => {
   if (e.target.matches("input:not([type=range]), textarea, select") || $("dialog").open) return;
-  const command = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), press = { " ": () => (playing ? stop() : play()), s: splitHere, b: () => hold(true), a: () => hold(false), escape: () => { if (blade) hold(false); else { selected = null; refresh(); } }, q: () => away("left"), w: () => away("right"), m: noteHere, arrowup: () => nextCut(-1), arrowdown: () => nextCut(1), "+": () => magnify(8), "=": () => magnify(8), "-": () => magnify(-8), z: () => magnify(0), d: copySelected, delete: removeSelected, backspace: removeSelected, arrowleft: () => goTo(now - (e.shiftKey ? 1 : 1 / 30)), arrowright: () => goTo(now + (e.shiftKey ? 1 : 1 / 30)), home: () => goTo(0), end: () => goTo(total(project)) };
+  const command = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), press = { " ": () => (playing ? stop() : play()), s: splitHere, b: () => hold(true), a: () => hold(false), escape: () => { if (blade) hold(false); else { selected = null; refresh(); } }, q: () => away("left"), w: () => away("right"), m: noteHere, arrowup: () => nextCut(-1), arrowdown: () => nextCut(1), "+": () => magnify(8), "=": () => magnify(8), "-": () => magnify(-8), z: () => magnify(0), d: copySelected, delete: removeSelected, backspace: removeSelected, arrowleft: () => goFrom(() => now - (e.shiftKey ? 1 : 1 / 30)), arrowright: () => goFrom(() => now + (e.shiftKey ? 1 : 1 / 30)), home: () => goTo(0), end: () => goTo(total(project)) };
   if (command && key === "z") { e.preventDefault(); travel(...(e.shiftKey ? [future, past] : [past, future])); } else if (command && key === "b") { e.preventDefault(); if (total(project)) splitHere(); } else if (!command && press[key] && !(key === " " && e.target.matches("button"))) { e.preventDefault(); if (total(project)) press[key](); }
 });
 for (const name of ["dragenter", "dragover"]) addEventListener(name, (e) => { e.preventDefault(); document.body.classList.add("over"); });
@@ -712,14 +760,34 @@ addEventListener("beforeunload", (e) => { const text = JSON.stringify(project); 
 setInterval(keep, KEEP_EVERY);
 new ResizeObserver(() => { if ($("scroll").clientWidth) drawTimeline(); }).observe($("scroll"));
 hold(false); arrange(); refresh();
+const SHOWN = 2500; let lastShown = { who: null, at: -Infinity };
+// Why an agent cannot show something now; null: it can, and from now on it is the one who shows.
+function notNow(who) {
+  const why = recording ? "The person is recording." : !rests() ? "The person is working in the page." : lastShown.who !== who && since(lastShown.at) < SHOWN ? `${lastShown.who || "Another agent"} is showing something; ask again in a moment.` : null;
+  if (!why) lastShown = { who, at: performance.now() };
+  return why;
+}
+async function listened() { let waits; while ((waits = [...project.clips, ...project.music].map((x) => media.get(x.media)).filter((m) => m.audio && !m.levels && !m.deaf)).length) for (const m of waits) { hear(m); await m.listening; m.deaf = !m.levels; } }
 const ai = offerTools({
-  project: () => project, selected: () => selected, media, find, play, stop, goTo, now: () => now, exportFile: runExport,
+  project: () => project, selected: () => selected, media, find, now: () => now, exportFile: runExport, handFree, listened,
+  stopAll() { if (playing?.by) stop(); exporting?.abort(); },
+  // Shows the person a moment, or says why not now.
+  present(time, who) { const why = playing ? "The edit is playing." : notNow(who); if (!why) goTo(time); return why; },
+  playFor(who, on) {
+    if (!on) { if (playing?.by) stop(); return playing ? "The person is playing it." : null; }
+    if (playing) return null;
+    const why = notNow(who); if (!why) play(who || "agent"); return why;
+  },
+  playing: () => Boolean(playing),
   // A step that `worked` says no to, or that fails, leaves no trace in the history.
-  change(action, worked = () => true) { change(() => { try { action(project); } catch (error) { project = JSON.parse(past.pop()); throw error; } if (!worked()) past.pop(); }); drawButtons(); },
+  change(action, worked = () => true) {
+    const later = [...future], nothing = () => { future.push(...later); };
+    change(() => { try { action(project); } catch (error) { project = JSON.parse(past.pop()); nothing(); refresh(); throw error; } if (!worked()) { past.pop(); nothing(); } }); drawButtons();
+  },
   select(id) { selected = id; refresh(); },
   travel: (back) => travel(...(back ? [past, future] : [future, past])),
   step, transcribe,
   tell(what, m, part) { say(`${t(what)} ${m.name} · ${Math.round(part * 100)}%`); },
-  cutPauses: (options) => cutPauses(project.clips.filter((c) => media.get(c.media).audio), options),
+  cutPauses: (options) => cutPauses(null, options),
 });
 const ready = restore();
