@@ -78,7 +78,7 @@ test("five agents at work for a while, and a person who plays, writes and cuts: 
     await Promise.all(Object.values(work).map(async (step) => { for (let i = 0; i < 6; i++) try { await step(i); } catch (e) { problems.push(e.message); } })); return { problems, texts, clips, music };
   }, name);
   await page.locator("#music .item").first().click(); const chosen = (await view(page)).chosen, note = page.locator('#side [data-key="note"]'); let steals = 0;
-  for (let i = 0; i < 4; i++) { await note.click(); await page.keyboard.type(`word${i} `, { delay: 40 }); await page.click("#play"); for (let k = 0; k < 6; k++) { await page.waitForTimeout(200); const v = await view(page); if (v.chosen !== chosen || v.dialog || v.left !== 0 || !/Pause/.test(v.playing)) steals++; } await page.click("#play"); }
+  for (let i = 0; i < 4; i++) { await note.click(); await page.keyboard.press("Control+End"); await page.keyboard.type(`word${i} `, { delay: 40 }); await page.click("#play"); for (let k = 0; k < 6; k++) { await page.waitForTimeout(200); const v = await view(page); if (v.chosen !== chosen || v.dialog || v.left !== 0 || !/Pause/.test(v.playing)) steals++; } await page.click("#play"); }
   const done = await agents, p = await edit(page); assert.deepEqual(done.problems, []); assert.equal(steals, 0); assert.equal(p.texts.length, done.texts); assert.equal(p.clips.length, 3 + done.clips); assert.equal(p.music.length, 1 + done.music); assert.equal(p.music[0].note, "word0 word1 word2 word3 "); assert.deepEqual(errors, []);
 });
 
