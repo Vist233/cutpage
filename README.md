@@ -22,7 +22,7 @@ It also works without the internet (only the speech recogniser has to be downloa
 
 ## Edit together with your AI
 
-1. Click *Open a folder, edit with your AI* (Chrome or Edge) and choose the folder with your videos.
+1. Click *Open a folder* (Chrome or Edge) and choose the folder with your videos.
 2. Start your AI in that folder. Any agent that can read and write files will do: no plug-in and no server.
 3. Click *Edit with AI*, copy the text, and give it to your AI.
 

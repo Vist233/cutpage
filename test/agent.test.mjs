@@ -49,7 +49,7 @@ test("the pointer goes to what is changed, and the person can stop it", async ()
   assert.ok(at[0].x >= at[1].x && at[0].x <= at[1].x + at[1].width && at[0].y >= at[1].y && at[0].y <= at[1].y + at[1].height, JSON.stringify(at)); assert.equal(at[2], "remove"); assert.equal(await length(page), 6);
   assert.equal(await page.locator("#agent span").innerText(), "AI is editing"); const going = call(page, "split", { time: 3 }); await page.locator("#agent button").click(); assert.match((await going).error, /stopped you/);
   assert.match((await call(page, "split", { time: 3 })).error, /Ask them before you go on/); assert.equal(await page.locator("#clips .item").count(), 1);
-  await page.locator("#agent button", { hasText: "Let it go on" }).click(); assert.ok((await call(page, "split", { time: 3 })).rightPart); assert.equal(await page.locator("#clips .item").count(), 2); assert.deepEqual(errors, []);
+  await page.locator("#agent button", { hasText: "Go on" }).click(); assert.ok((await call(page, "split", { time: 3 })).rightPart); assert.equal(await page.locator("#clips .item").count(), 2); assert.deepEqual(errors, []);
 });
 
 test("many calls at once run one after the other; person and AI share undo", async () => {
