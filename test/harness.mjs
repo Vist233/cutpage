@@ -36,7 +36,7 @@ export async function visit(context) {
   await page.goto(process.env.ADDRESS || pathToFileURL("cutpage.html").href);
   return { page, errors, context };
 }
-export const newContext = () => browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 860 }, acceptDownloads: true });
+export const newContext = (more) => browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 860 }, acceptDownloads: true, ...more });
 export async function add(page, ...names) { const had = await page.locator(".file").count(); await page.setInputFiles("#file", names.map(file)); await page.waitForFunction((n) => document.querySelectorAll(".file").length === n, had + names.length); }
 export async function start(...names) { const opened = await visit(await newContext()); await add(opened.page, ...names); return opened; }
 // Moves a slider of the side panel, unfolding the part it is in.

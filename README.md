@@ -3,7 +3,7 @@
 # cutpage
 
 **You make the big decisions, your AI does the fine work. A video editor in one HTML file.**<br>
-No install. No account. No upload. No watermark. 770 KB.
+No install. No account. No upload. No watermark. 780 KB.
 
 English | [简体中文](README.zh-CN.md)
 
@@ -78,7 +78,7 @@ The AI was Claude Opus 5.6 in Claude Code. Other AIs may do better or worse. The
 
 ## Good to know
 
-- **Browsers.** Tested automatically in Chrome and Firefox. Safari is untested. The page fits a phone-sized window, but a computer is far more comfortable.
+- **Browsers.** Tested automatically in Chrome and Firefox. Safari is untested. On a phone there is a layout for fingers, tested in Chrome with simulated touch, not on real phones; editing together with an AI needs a computer.
 - **Formats.** MP4, MOV, WebM, MKV, MP3, WAV, OGG, FLAC and more, as far as your browser can decode them. HEVC from iPhones depends on the computer.
 - **Sound.** Where the browser cannot write AAC (Chrome on Linux, Firefox), the MP4 gets Opus sound. Most players are fine with that, some phones and editors are not.
 - **Where your work is kept.** In this browser, with a copy of the files, so large videos need that much free space. One edit at a time; *New* removes it. A private window keeps nothing, and the

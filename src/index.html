@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>cutpage</title>
 <meta name="description" content="A video editor in one HTML file. No install, no account, no upload, no watermark.">
 <meta property="og:type" content="website">
@@ -21,9 +21,9 @@
 <section id="stage"><div id="frame"><canvas id="preview" tabindex="0"></canvas></div>
   <div id="empty"><h1></h1><p></p><div id="idea" aria-hidden="true"><div class="lines"></div><div class="film"></div><div class="key"><span></span><span class="ai"></span></div></div><div id="start"><button id="empty-folder" class="main" hidden></button><button id="empty-add"></button></div><button id="sample" class="plain"></button></div>
   <p id="message" role="status" hidden></p></section>
-<aside id="right"><section id="side"></section><div id="hand"><button id="ai"></button></div></aside>
+<aside id="right"><button id="done" class="plain"></button><section id="side"></section><div id="whole"><p id="on-phone" class="soft"></p></div><div id="hand"><button id="ai"></button></div></aside>
 <section id="bench">
-  <div id="tools"><div><button id="split" class="bare"></button><button id="duplicate" class="bare"></button><button id="remove" class="bare"></button><i></i><button id="silence" class="may"></button><button id="text" class="may"></button><button id="subtitles" class="may"></button><button id="record" class="may"></button></div>
+  <div id="tools"><div><button id="panel" class="may"></button><button id="split" class="bare"></button><button id="duplicate" class="bare"></button><button id="remove" class="bare"></button><i></i><button id="silence" class="may"></button><button id="text" class="may"></button><button id="subtitles" class="may"></button><button id="record" class="may"></button></div>
     <div><button id="play" class="bare"></button><span id="time"></span></div>
     <div><button id="note" class="may"></button><i></i><button id="undo" class="bare"></button><button id="redo" class="bare"></button><label><span id="zoom-label"></span><input type="range" id="zoom" min="0" max="100" value="0"></label></div></div>
   <div id="scroll"><div id="lanes"><div id="ruler"></div><div id="texts" class="lane"></div><div id="overlays" class="lane" hidden></div><div id="clips" class="lane"></div><div id="music" class="lane"></div><div id="head"></div><div id="mark" hidden></div></div></div>

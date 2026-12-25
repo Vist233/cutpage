@@ -21,6 +21,8 @@ function el(tag, props = {}, ...children) {
 
 // A button with an icon; its words stay there for screen readers and as a hint where only the icon is shown.
 function name(node, picture, text) { node.replaceChildren(icon(picture), el("span", {}, text)); if (node.matches(".bare, .may")) node.title = text; }
+// A phone: one screen without scrolling, the playhead stands still in the middle, and the timeline moves under it.
+const phone = matchMedia("(max-width: 900px), (max-height: 500px) and (pointer: coarse)"), finger = matchMedia("(pointer: coarse)");
 const PREVIEW_HEIGHT = 540, AHEAD = 1.5, HISTORY = 200, NO_SOUND = 1000, EDGE = 9, BIG_FILE = 900e6;
 let project = emptyProject(), selected = null, now = 0, playing = null, zoom = 0;
 const media = new Map(), readers = new Map(), past = [], future = [], canvas = $("preview"), paint = canvas.getContext("2d", { alpha: false });
@@ -270,6 +272,7 @@ async function addFiles(list) {
     } catch (error) { report(error); say(`${file.name} ${error.message.startsWith("codec ") ? `${t("badCodec")} ${error.message.slice(6)}` : t("badFormat")}`); }
   }
   drawFiles();
+  if (phone.matches) { selected = null; panel(false); refresh(); }
 }
 // A file that is added while a folder is open is copied into it.
 async function fromFolder(file) {
@@ -284,6 +287,14 @@ function place(m, voiceAt) {
     selected = id;
   });
 }
+// On a phone the tools of the page move to where a thumb reaches them; the panel takes the place of the timeline while it is open.
+const home = new Map(["add", "files", "ratios", "fresh", "language", "note"].map((id) => [id, [$(id).parentNode, $(id).nextSibling]]));
+function arrange() {
+  for (const [id, [parent, next]] of [...home].reverse()) parent.insertBefore($(id), next);
+  if (phone.matches) { $("tools").firstElementChild.prepend($("add"), $("panel")); $("tools").firstElementChild.append($("note")); $("whole").append($("ratios"), $("files"), $("fresh"), $("language")); }
+  panel(false);
+}
+function panel(open) { document.body.classList.toggle("panel", open); if (!open) drawTimeline(); }
 const FADES = { fadeIn: 0, fadeOut: 0 };
 // Records the microphone while the video plays, and lays the voice where the recording began.
 let recording = null;
@@ -305,9 +316,9 @@ function addSubtitles(text, name) {
   if (!found.length) return say(`${name} ${t("noSubtitles")}`);
   change(() => { const look = { ...textLook(), size: 0.06 }; project.texts.push(...found.map((x) => ({ id: newId(), ...look, ...x }))); });
 }
-function addText() { change(() => { const item = { id: newId(), at: now, length: Math.max(1, Math.min(3, total(project) - now || 3)), text: t("newText"), ...textLook() }; project.texts.push(item); selected = item.id; }); $("words")?.select(); }
+function addText() { change(() => { const item = { id: newId(), at: now, length: Math.max(1, Math.min(3, total(project) - now || 3)), text: t("newText"), ...textLook() }; project.texts.push(item); selected = item.id; }); if (phone.matches) panel(true); $("words")?.select(); }
 // Words for the AI at a moment: "here it drags".
-function noteHere() { change(() => { project.notes.push({ id: newId(), at: now, text: "" }); selected = null; }); [...$("side").querySelectorAll(".note textarea")].at(-1)?.focus(); }
+function noteHere() { change(() => { project.notes.push({ id: newId(), at: now, text: "" }); selected = null; }); if (phone.matches) panel(true); [...$("side").querySelectorAll(".note textarea")].at(-1)?.focus(); }
 function drawNotes() {
   let first = true;
   return project.notes.map((n) => el("div", { className: "note" }, el("div", { className: "row" }, el("button", { className: "plain", onclick: () => goTo(n.at) }, icon("note"), el("time", {}, stamp(n.at))), el("span", { className: "space" }), el("button", { className: "plain", ariaLabel: t("remove"), onclick: () => change(() => { project.notes = project.notes.filter((x) => x.id !== n.id); }) }, icon("close"))),
@@ -324,6 +335,7 @@ function drawButtons() {
   const length = total(project);
   name($("play"), playing ? "pause" : "play", t(playing ? "pause" : "play")); for (const id of ["play", "export", "split", "silence", "record", "note"]) $(id).disabled = !length; name($("record"), "mic", t(recording ? "recordStop" : "record")); $("record").classList.toggle("hot", Boolean(recording)); $("fresh").disabled = !media.size && !folder;
   $("text").disabled = $("subtitles").disabled = !media.size; $("remove").disabled = $("duplicate").disabled = !selected; $("undo").disabled = !past.length; $("redo").disabled = !future.length;
+  document.body.classList.toggle("picked", Boolean(selected)); name($("panel"), "sliders", t(selected ? "adjust" : "whole"));
 }
 function drawFiles() {
   $("files").replaceChildren(...[...media.values()].map((m) => {
@@ -333,11 +345,12 @@ function drawFiles() {
   }));
 }
 let lanesMarks = [];
-let scale = 50; // pixels per second
-function measure() { const room = $("scroll").clientWidth - 48, all = Math.max(total(project), ...[...project.music, ...project.overlays].map((m) => m.at + lengthOf(m)), ...project.texts.map((x) => x.at + x.length), 1); scale = Math.max(room / all, 0.5) * (1 + (zoom / 100) ** 2 * Math.max(3, all * 1.6)); scale = Math.min(scale, 400); return all; }
+let scale = 50, pad = 16; // pixels per second, and before the first second
+const ON_PHONE = 36; let pinched = ON_PHONE; // pixels per second on a phone, changed with two fingers
+function measure() { const room = $("scroll").clientWidth - 48, all = Math.max(total(project), ...[...project.music, ...project.overlays].map((m) => m.at + lengthOf(m)), ...project.texts.map((x) => x.at + x.length), 1); pad = phone.matches ? Math.round($("scroll").clientWidth / 2) : 16; if (phone.matches) { scale = Math.min(400, Math.max(pinched, room / all, 0.5)); return all; } scale = Math.max(room / all, 0.5) * (1 + (zoom / 100) ** 2 * Math.max(3, all * 1.6)); scale = Math.min(scale, 400); return all; }
 function drawItem(item, track, at, length) {
   const m = media.get(item.media), width = Math.max(3, length * scale - (track === "clips" ? 2 : 0));
-  const node = el("div", { className: `item${item.id === selected ? " on" : ""}${fresh.has(item.id) ? " fresh" : ""}${item.keep ? " kept" : ""}`, style: `left:${16 + at * scale}px;width:${width}px`, onpointerdown: (e) => grab(e, item, track) });
+  const node = el("div", { className: `item${item.id === selected ? " on" : ""}${fresh.has(item.id) ? " fresh" : ""}${item.keep ? " kept" : ""}`, style: `left:${pad + at * scale}px;width:${width}px`, onpointerdown: (e) => grab(e, item, track) });
   node.dataset.id = item.id;
   if (m) {
     const picture = el("canvas", { width: Math.min(6000, Math.ceil(width)), height: { clips: 78, overlays: 46 }[track] || 42 }), c = picture.getContext("2d"), squeeze = picture.width / width, speed = item.speed || 1, h = picture.height;
@@ -353,7 +366,7 @@ function drawItem(item, track, at, length) {
     }
     node.append(picture);
   }
-  if (item.between) lanesMarks.push(el("u", { style: `left:${16 + item.between[0] * scale}px;width:${(item.between[1] - item.between[0]) * scale}px`, title: t("between") }));
+  if (item.between) lanesMarks.push(el("u", { style: `left:${pad + item.between[0] * scale}px;width:${(item.between[1] - item.between[0]) * scale}px`, title: t("between") }));
   const badges = [item.keep && "lock", item.silent && "mute", item.note && "note"].filter(Boolean);
   node.append(el("u"), el("span", { className: "name" }, track === "texts" ? item.text : `${m.name}${item.speed && item.speed !== 1 ? ` · ${item.speed}×` : ""}`), ...(badges.length ? [el("span", { className: "badges" }, badges.map(icon))] : []));
   return node;
@@ -361,10 +374,10 @@ function drawItem(item, track, at, length) {
 function fill(track, draw) { lanesMarks = []; const nodes = draw(); $(track).replaceChildren(...lanesMarks, ...nodes); }
 function drawTimeline() {
   const all = measure();
-  $("lanes").style.width = `${all * scale + 48}px`;
+  $("lanes").style.width = `${all * scale + (phone.matches ? 2 * pad : 48)}px`;
   const steps = [0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800], step = steps.find((s) => s * scale > 62) || 3600, marks = [];
-  for (let i = 0; i * step <= all && i < 600; i++) marks.push(el("i", { style: `left:${16 + i * step * scale}px` }, stamp(i * step, step < 1)));
-  for (const n of project.notes) marks.push(el("b", { className: "note-mark", style: `left:${16 + n.at * scale}px`, title: n.text }, icon("note")));
+  for (let i = 0; i * step <= all && i < 600; i++) marks.push(el("i", { style: `left:${pad + i * step * scale}px` }, stamp(i * step, step < 1)));
+  for (const n of project.notes) marks.push(el("b", { className: "note-mark", style: `left:${pad + n.at * scale}px`, title: n.text }, icon("note")));
   $("ruler").replaceChildren(...marks);
   fill("clips", () => layout(project.clips).map((p) => drawItem(p.clip, "clips", p.at, p.length)));
   $("overlays").hidden = !project.overlays.length; fill("overlays", () => project.overlays.map((o) => drawItem(o, "overlays", o.at, lengthOf(o))));
@@ -372,9 +385,11 @@ function drawTimeline() {
   fill("music", () => project.music.map((m) => drawItem(m, "music", m.at, m.end - m.start)));
   drawHead();
 }
+let sliding = false, holding = false; // a finger moves the timeline, or holds an item of it
 function drawHead(follow = false) {
-  const x = 16 + now * scale, box = $("scroll");
+  const x = pad + now * scale, box = $("scroll");
   $("head").style.left = `${x - 1}px`; $("time").textContent = `${stamp(now)} / ${stamp(total(project))}`;
+  if (phone.matches) { if (!sliding && !holding && box.clientWidth && Math.abs(box.scrollLeft - now * scale) > 1) box.scrollLeft = now * scale; return; }
   if (follow && (x > box.scrollLeft + box.clientWidth - 40 || x < box.scrollLeft)) box.scrollLeft = x - 80;
 }
 // Nothing is selected: what the person decides, and below it what the AI did.
@@ -455,10 +470,27 @@ function drag(event, move, end) {
   const x = event.clientX, y = event.clientY, moved = (e) => move(e.clientX - x, e.clientY - y, e), up = () => { removeEventListener("pointermove", moved); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); end?.(); };
   addEventListener("pointermove", moved); addEventListener("pointerup", up); addEventListener("pointercancel", up);
 }
+// A finger that goes down and up in one place. If it moves, the browser scrolls and nothing is pressed.
+function tap(event, action, held) {
+  const x = event.clientX, y = event.clientY, far = (e) => Math.hypot(e.clientX - x, e.clientY - y) > 8;
+  const end = (e) => { clearTimeout(timer); for (const [name, does] of all) removeEventListener(name, does); if (e?.type === "pointerup" && !far(e)) action(); }, moved = (e) => { if (far(e)) end(); };
+  const all = [["pointerup", end], ["pointercancel", end], ["pointermove", moved]], timer = held && setTimeout(() => { end(); held(); }, HELD);
+  for (const [name, does] of all) addEventListener(name, does);
+}
+const HELD = 380, FINGER_EDGE = 26;
+function pick(item) { selected = item.id; stop(); drawTimeline(); drawSide(); drawButtons(); }
+// With a finger: a tap picks an item, its edges can then be pulled, and after a moment of holding it can be moved.
 function grab(event, item, track) {
   if (event.button) return;
-  const box = event.currentTarget.getBoundingClientRect(), edge = event.clientX - box.left < EDGE ? "start" : box.right - event.clientX < EDGE ? "end" : null, before = { ...item }, pixels = scale, scroll = $("scroll").scrollLeft;
-  selected = item.id; stop(); drawSide(); drawButtons();
+  const node = event.currentTarget, box = node.getBoundingClientRect();
+  if (event.pointerType !== "touch") return pull(event, item, track, box, EDGE);
+  if (!event.isPrimary) return;
+  if (item.id === selected && Math.min(event.clientX - box.left, box.right - event.clientX) < FINGER_EDGE) return pull(event, item, track, box, FINGER_EDGE);
+  tap(event, () => pick(item), () => { navigator.vibrate?.(12); pull(event, item, track, box, 0); document.querySelector(`.item[data-id="${item.id}"]`)?.classList.add("moving"); });
+}
+function pull(event, item, track, box, wide) {
+  const edge = !wide ? null : event.clientX - box.left < wide ? "start" : box.right - event.clientX < wide ? "end" : null, before = { ...item }, pixels = scale, scroll = $("scroll").scrollLeft;
+  selected = item.id; stop(); drawSide(); drawButtons(); holding = true;
   for (const node of document.querySelectorAll(".item")) node.classList.toggle("on", node.dataset.id === item.id);
   let started = false, index = null;
   const node = () => document.querySelector(`.item[data-id="${item.id}"]`);
@@ -469,18 +501,45 @@ function grab(event, item, track) {
     else if (edge) { Object.assign(item, before); trim(item, edge, seconds, media.get(item.media).duration); if (track !== "clips" && edge === "start") item.at = Math.max(0, before.at + (item.start - before.start) / (item.speed || 1)); }
     else if (track !== "clips") item.at = Math.max(0, before.at + seconds);
     else {
-      const x = (event.clientX + dx - $("lanes").getBoundingClientRect().left - 16) / pixels, places = layout(project.clips);
+      const x = (event.clientX + dx - $("lanes").getBoundingClientRect().left - pad) / pixels, places = layout(project.clips);
       index = places.findIndex((p) => x < p.at + p.length / 2); if (index < 0) index = places.length;
-      const mark = $("mark"), lane = $("clips"); mark.hidden = false; mark.style.cssText = `left:${15 + (places[index]?.at ?? total(project)) * pixels}px;top:${lane.offsetTop}px;height:${lane.offsetHeight}px`;
+      const mark = $("mark"), lane = $("clips"); mark.hidden = false; mark.style.cssText = `left:${pad - 1 + (places[index]?.at ?? total(project)) * pixels}px;top:${lane.offsetTop}px;height:${lane.offsetHeight}px`;
       node().classList.add("moving"); node().style.transform = `translateX(${dx}px)`;
       return;
     }
     if (edge && track === "clips") { const p = layout(project.clips).find((q) => q.clip === item); now = edge === "start" ? p.at : Math.max(p.at, p.at + p.length - 0.02); }
     drawTimeline(); show();
-  }, () => { $("mark").hidden = true; if (index !== null) reorder(project.clips, item.id, index); if (started) refresh(); else { const x = event.clientX - $("lanes").getBoundingClientRect().left - 16; now = Math.min(total(project), Math.max(0, x / scale)); show(); } });
+  }, () => { holding = false; $("mark").hidden = true; if (!started) node()?.classList.remove("moving"); if (index !== null) reorder(project.clips, item.id, index); if (started) refresh(); else if (!phone.matches) { const x = event.clientX - $("lanes").getBoundingClientRect().left - pad; now = Math.min(total(project), Math.max(0, x / scale)); show(); } });
 }
-$("ruler").onpointerdown = (e) => { const at = (x) => goTo((x - $("lanes").getBoundingClientRect().left - 16) / scale); stop(); at(e.clientX); drag(e, (dx) => at(e.clientX + dx)); };
-$("scroll").onpointerdown = (e) => { if (e.target.classList.contains("lane") || e.target === $("lanes")) { selected = null; refresh(); } };
+$("ruler").onpointerdown = (e) => { const at = (x) => goTo((x - $("lanes").getBoundingClientRect().left - pad) / scale); if (e.pointerType === "touch") return tap(e, () => at(e.clientX)); stop(); at(e.clientX); drag(e, (dx) => at(e.clientX + dx)); };
+$("scroll").onpointerdown = (e) => { const away = () => { selected = null; refresh(); }; if (phone.matches) stop(); if (e.target.classList.contains("lane") || e.target === $("lanes") || e.target === $("scroll")) { if (e.pointerType === "touch") tap(e, away); else away(); } };
+// On a phone the place of the timeline is the time. It is still sliding for a moment after the finger is gone.
+// Only a finger or a wheel sets the time; a jump by the page itself does not.
+let slid, touched = false, down = false;
+$("scroll").addEventListener("wheel", () => { touched = true; }, { passive: true });
+$("scroll").addEventListener("scroll", () => {
+  const to = $("scroll").scrollLeft / scale;
+  if (!phone.matches || !touched || playing || holding || spread || Math.abs(to - now) * scale <= 1.5) return;
+  sliding = true; clearTimeout(slid); slid = setTimeout(() => { sliding = false; touched = down; drawHead(); }, 160);
+  now = Math.min(total(project), Math.max(0, to)); show();
+});
+// Two fingers stretch the timeline around the playhead. A held item must not scroll the page.
+let spread = null;
+const between = ([a, b]) => Math.max(20, Math.abs(a.clientX - b.clientX));
+// The item under the finger is drawn anew while it moves, and a removed one tells the page nothing; so the listeners sit on it.
+$("scroll").addEventListener("touchstart", (e) => {
+  touched = down = true;
+  if (!heard.has(e.target)) { heard.add(e.target); e.target.addEventListener("touchmove", fingers, { passive: false }); for (const name of ["touchend", "touchcancel"]) e.target.addEventListener(name, lifted); }
+  if (phone.matches && e.touches.length === 2) { e.preventDefault(); spread = { from: between(e.touches), scale }; }
+}, { passive: false });
+const heard = new WeakSet();
+function lifted(e) { down = e.touches.length > 0; if (e.touches.length < 2) spread = null; }
+function fingers(e) {
+  if (holding && e.cancelable) e.preventDefault();
+  if (!spread || e.touches.length !== 2) return;
+  e.preventDefault(); pinched = Math.min(400, Math.max(0.5, (spread.scale * between(e.touches)) / spread.from)); drawTimeline(); pinched = scale;
+}
+$("scroll").addEventListener("contextmenu", (e) => { if (finger.matches) e.preventDefault(); });
 canvas.onpointerdown = (e) => {
   const box = canvas.getBoundingClientRect(), k = canvas.width / box.width, x = (e.clientX - box.left) * k, y = (e.clientY - box.top) * k;
   const item = textsAt(project, now).reverse().find((i) => { const b = drawText(new OffscreenCanvas(canvas.width, canvas.height).getContext("2d"), i, canvas.width, canvas.height); return x > b.x - 12 && x < b.x + b.w + 12 && y > b.y - 8 && y < b.y + b.h + 8; });
@@ -561,8 +620,9 @@ function labels() {
   for (const [id, picture, word = id] of [["add", "plus"], ["export", "export"], ["split", "split"], ["duplicate", "copy"], ["remove", "trash"], ["silence", "pauses"], ["text", "text"], ["subtitles", "subtitles"], ["undo", "undo"], ["redo", "redo"], ["note", "note", "noteHere"], ["ai", "spark"]]) name($(id), picture, t(word));
   $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = $("zoom").title = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play"); $("fresh").textContent = t(folder ? "closeFolder" : "fresh");
   const goOn = before && !folder ? `${t("goOn")} ${before.name}` : null;
-  $("folder").hidden = $("empty-folder").hidden = !canOpenFolders(); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
-  document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0);
+  $("folder").hidden = $("empty-folder").hidden = !canOpenFolders() || (finger.matches && phone.matches && !folder); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
+  document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0); document.body.classList.toggle("handheld", finger.matches && phone.matches && !folder && !steps.length); $("done").textContent = t("panelDone"); $("on-phone").textContent = t("onPhone");
+  if (phone.matches) { if (media.size) $("whole").append($("language")); else $("export").before($("language")); }
   if (!media.size) drawStart(goOn);
   $("ratios").replaceChildren(...Object.entries(RATIOS).map(([r]) => { const [w, h] = r.split(":"); return el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, el("i", { style: `aspect-ratio:${w}/${h}` }), r); }));
 }
@@ -571,11 +631,11 @@ const STRIP = [120, -46, 88, -30, 150, 120, 96, -54, 78];
 function drawStart(goOn) {
   const [large, fine] = t("idea").split("|"), can = "VideoEncoder" in window;
   if (folder) $("empty").children[0].textContent = t("emptyFolder"); else $("empty").children[0].replaceChildren(large, el("br"), el("em", {}, fine));
-  $("empty").children[1].textContent = can ? (folder ? "" : t("dropText")) : t("noWebCodecs"); $("empty-folder").hidden ||= Boolean(folder); $("idea").hidden = Boolean(folder); $("sample").hidden = !can || Boolean(folder);
-  name($("empty-folder"), "folder", goOn ?? t("startFolder")); $("empty-folder").title = t("folderText"); name($("empty-add"), "plus", t($("empty-folder").hidden ? "add" : "startAlone")); $("sample").textContent = t("sample");
+  $("empty").children[1].textContent = can ? (folder ? "" : t(finger.matches && phone.matches ? "pickText" : "dropText")) : t("noWebCodecs"); $("empty-folder").hidden ||= Boolean(folder); $("idea").hidden = Boolean(folder); $("sample").hidden = !can || Boolean(folder);
+  name($("empty-folder"), "folder", goOn ?? t("startFolder")); $("empty-folder").title = t("folderText"); name($("empty-add"), "plus", t(finger.matches && phone.matches ? "pick" : $("empty-folder").hidden ? "add" : "startAlone")); $("sample").textContent = t("sample");
   const [lines, film, key] = $("idea").children; if (key.dataset.language === code()) return;
   key.dataset.language = code(); key.children[0].textContent = t("ideaYou"); key.children[1].textContent = t("ideaAI");
-  film.replaceChildren(...STRIP.map((w, i) => { const hold = i === 5, node = el("span", { className: hold ? "hold" : w < 0 ? "pause" : "", style: `--w:${Math.abs(w)}px;width:${Math.abs(w)}px` }, hold ? [icon("lock"), t("keepIt")] : null); if (w > 0 && !hold) node.style.setProperty("--wave", wave(w, i)); return node; }));
+  film.replaceChildren(...STRIP.map((w, i) => { const hold = i === 5, node = el("span", { className: hold ? "hold" : w < 0 ? "pause" : "", style: `--w:${Math.abs(w)}px;width:${Math.abs(w)}px` }, hold ? [icon("lock"), el("b", {}, t("keepIt"))] : null); if (w > 0 && !hold) node.style.setProperty("--wave", wave(w, i)); return node; }));
   lines.replaceChildren(...STRIP.filter((w) => w > 0).map((w, i) => el("span", { style: `width:${w - (i === 3 ? 0 : 16)}px;margin:0 ${i === 3 ? 0 : 8}px;${i === 3 ? "visibility:hidden" : `animation-delay:${i * 0.12}s`}` })));
 }
 function wave(width, seed) { let bars = ""; for (let x = 5; x < width - 4; x += 5) { const h = 8 + 40 * Math.abs(Math.sin(x * 0.17 + seed) * Math.cos(x * 0.061 + seed * 2)); bars += `<rect x="${x}" y="${(50 - h) / 2}" width="2.400" height="${h.toFixed(1)}" rx="1.200"/>`; } return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 50" fill="#3d5149">${bars}</svg>`)}")`; }
@@ -588,11 +648,12 @@ async function openSample() {
 }
 
 const choose = (accept) => { $("file").accept = accept; $("file").click(); }, every = $("file").accept;
+$("panel").onclick = () => panel(true); $("done").onclick = () => panel(false); phone.onchange = () => { arrange(); refresh(); };
 $("sample").onclick = openSample; $("add").onclick = $("empty-add").onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
 $("file").onchange = async () => { const files = [...$("file").files]; $("file").value = ""; await addFiles(files); };
 $("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
 $("undo").onclick = () => travel(past, future); $("redo").onclick = () => travel(future, past); $("language").onclick = () => { switchLanguage(); refresh(); drawFiles(); };
-$("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("scroll").scrollLeft = 16 + now * scale - $("scroll").clientWidth / 2; };
+$("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("scroll").scrollLeft = pad + now * scale - $("scroll").clientWidth / 2; };
 $("scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); $("zoom").value = zoom = Math.min(100, Math.max(0, zoom - e.deltaY / 6)); $("zoom").oninput({ target: $("zoom") }); }, { passive: false });
 addEventListener("keydown", (e) => {
   if (e.target.matches("input:not([type=range]), textarea, select") || $("dialog").open) return;
@@ -608,8 +669,8 @@ addEventListener("drop", async (e) => {
 });
 addEventListener("beforeunload", (e) => { const text = JSON.stringify(project); if (total(project) && text !== kept && text !== exported) { keep(); e.preventDefault(); } });
 setInterval(keep, KEEP_EVERY);
-new ResizeObserver(() => drawTimeline()).observe($("scroll"));
-refresh();
+new ResizeObserver(() => { if ($("scroll").clientWidth) drawTimeline(); }).observe($("scroll"));
+arrange(); refresh();
 const ai = offerTools({
   project: () => project, media, find, play, stop, goTo, now: () => now, exportFile: runExport,
   // A step that `worked` says no to, or that fails, leaves no trace in the history.

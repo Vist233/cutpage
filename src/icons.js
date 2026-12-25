@@ -1,6 +1,7 @@
 // Line icons on a grid of 24. Drawn here, so that the file needs nothing from elsewhere.
 const PATHS = {
   play: '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke-linejoin="round"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="3.4"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', folder: '<path d="M3.5 18.5v-12h6l2 2.5h9v9.5z"/>', export: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4.5 15v4.5h15V15"/>',
   split: '<path d="M12 3v18M8 7H3.5v10H8M16 7h4.5v10H16"/>', copy: '<path d="M8.5 8.5h11v11h-11zM15.5 5v-.5h-11v11H5"/>', trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/>',
   text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>', subtitles: '<path d="M3.5 5.5h17v13h-17zM7 14.5h4M13.5 14.5H17M7 11h2M11.5 11H17"/>', pauses: '<path d="M3 12h1.5M7 8v8M10 5v14M17 8v8M20.500 11v2"/><path d="M13.500 4v16" stroke-dasharray="2 2.500"/>', mic: '<path d="M9 5.500a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',

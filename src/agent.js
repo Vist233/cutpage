@@ -290,7 +290,7 @@ function makePointer() {
     onStop(action) { button.onclick = () => { held = action(); arrow.hidden = true; words(); if (!held) bar.hidden = true; clearTimeout(timer); }; },
     async goTo(target, what) {
       words(); bar.hidden = false; clearTimeout(timer); timer = setTimeout(() => { if (!held) bar.hidden = arrow.hidden = true; }, HIDE_AFTER);
-      if (!target || !watched || document.hidden) return;
+      if (!target?.getClientRects().length || !watched || document.hidden) return;
       target.closest("details")?.setAttribute("open", "");
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
       const box = target.getBoundingClientRect(), x = Math.min(innerWidth - 20, Math.max(4, box.left + Math.min(box.width / 2, 300))), y = Math.min(innerHeight - 20, Math.max(4, box.top + box.height / 2));
