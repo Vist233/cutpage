@@ -62,7 +62,8 @@ function newDialog() {
 }
 
 // A folder on the disk instead of the store of the browser. The edit is a file in it, and others may change it too.
-let folder = null, before = null, rev = 0, saving = Promise.resolve(), looks = 0, looking = false, answering = false, known = "", pending = "", pictures = 0, unwatch = null;
+let folder = null, before = null, rev = 0, saving = Promise.resolve(), looks = 0, looking = false, known = "", pending = "", pictures = 0, unwatch = null;
+const answering = new Set(); // the agents whose letters are being worked on
 const LOOK_EVERY = 350, FILES_EVERY = 6, NOTES = 20;
 const listOf = (list) => JSON.stringify(list.map((f) => [f.name, f.size, f.changed]));
 const durations = () => new Map([...media.values()].map((m) => [m.id, m.duration]));
@@ -99,7 +100,7 @@ async function look() {
     await saving; const text = await here.changed();
     if (text !== null && folder === here) await take(text);
     if (++looks % FILES_EVERY === 0) await newFiles(await here.list());
-    if (!answering) { const letter = await here.letter(); if (letter) { answering = true; answer(here, letter).catch(report).finally(() => { answering = false; }); } }
+    for (const who of await here.writers()) if (!answering.has(who)) { const letter = await here.letter(who); if (letter) { answering.add(who); answer(here, letter, who).catch(report).finally(() => answering.delete(who)); } }
   } catch (error) { if (folder === here) { empty(); refresh(); drawFiles(); say(t("folderGone")); } report(error); } finally { looking = false; }
 }
 async function take(text) {
@@ -124,23 +125,26 @@ async function newFiles(list, now = false) {
   for (const { file } of list) if (!media.has(file.name)) { try { await prepare(file, file.name, true); } catch (error) { report(error); } }
   drawFiles(); refresh();
 }
-async function answer(here, letter) {
-  if (letter.error) return here.answer({ error: letter.error });
+async function answer(here, letter, who) {
+  if (letter.error) return here.answer({ error: letter.error }, who);
   const answers = [];
   for (const { tool, input } of letter.steps) {
     try {
-      const { image, ...result } = await ai.run(tool, input);
-      if (image) result.picture = await here.picture(`look-${(pictures++ % NOTES) + 1}.jpg`, await (await fetch(image)).blob());
+      const { image, ...result } = await ai.run(tool, input, { as: who });
+      if (image) result.picture = await here.picture(`look-${who ? `${who}-` : ""}${(pictures++ % NOTES) + 1}.jpg`, await (await fetch(image)).blob());
       answers.push({ tool, ...result });
     } catch (error) { answers.push({ tool, error: error.message }); break; }
   }
   if (folder === here) { await keep(); await saving; }
-  await here.answer({ answers, ...(answers.length < letter.steps.length ? { notDone: letter.steps.length - answers.length } : {}) });
+  await here.answer({ answers, ...(answers.length < letter.steps.length ? { notDone: letter.steps.length - answers.length } : {}) }, who);
 }
 
 // What is said in a file. Kept, in a folder also as a file there.
 const wordFile = (m) => `words-${m.name}.json`;
-async function transcribe(m, { language, size = "quick", again }) {
+// One file after the other: there is one recogniser.
+let writing = Promise.resolve();
+function transcribe(m, how) { const mine = writing.then(() => writeDown(m, how)); writing = mine.catch(() => {}); return mine; }
+async function writeDown(m, { language, size = "quick", again }) {
   if (m.words && !again) return;
   if (folder && !again) { const old = await folder.words(wordFile(m)); if (old?.seconds === m.duration) { m.words = old.words; return; } }
   hear(m); const about = t("hearing");
@@ -152,14 +156,14 @@ async function transcribe(m, { language, size = "quick", again }) {
 // What an AI did: a list to look at, to jump to and to take back. A step that breaks a decision of the person is undone at once.
 const steps = [], fresh = new Set();
 let byAI = 0;
-async function step(name, action) {
+async function step(name, action, who = "") {
   const was = JSON.stringify(project), old = [[...past], [...future]];
   byAI++;
   try {
     const result = await action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
     if (why) { stop(); project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
     const what = changes(JSON.parse(was), project);
-    if (what) { const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: aboutStep(JSON.parse(was), what.ids, about), was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (!document.activeElement.matches("textarea, input")) selected = null; refresh(); }
+    if (what) { const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: [who, aboutStep(JSON.parse(was), what.ids, about)].filter(Boolean).join(" · "), who, was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (!document.activeElement.matches("textarea, input")) selected = null; refresh(); }
     return result;
   } finally { byAI--; }
 }
@@ -409,7 +413,7 @@ function faceAt(time) {
 // Many steps of one kind in a row, like sixteen subtitles, are one line that can be unfolded.
 const MANY = 3, unfolded = new Set();
 function grouped() {
-  const groups = []; steps.forEach((s, i) => { const one = { ...s, i }, last = groups.at(-1); if (last?.[0].name === s.name) last.push(one); else groups.push([one]); });
+  const groups = []; steps.forEach((s, i) => { const one = { ...s, i }, last = groups.at(-1); if (last?.[0].name === s.name && last[0].who === s.who) last.push(one); else groups.push([one]); });
   return groups.flatMap((g) => (g.length < MANY ? g : [{ ...g[0], at: Math.min(...g.map((s) => s.at)), about: `${g.length} ${t("places")}`, all: g }]));
 }
 function drawStep({ name, at, about, i, all }) {
@@ -621,7 +625,7 @@ function labels() {
   $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = $("zoom").title = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play"); $("fresh").textContent = t(folder ? "closeFolder" : "fresh");
   const goOn = before && !folder ? `${t("goOn")} ${before.name}` : null;
   $("folder").hidden = $("empty-folder").hidden = !canOpenFolders() || (finger.matches && phone.matches && !folder); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
-  document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0); document.body.classList.toggle("handheld", finger.matches && phone.matches && !folder && !steps.length); $("done").textContent = t("panelDone"); $("on-phone").textContent = t("onPhone");
+  document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0); document.body.classList.toggle("handheld", finger.matches && phone.matches && !folder && !steps.length); $("done").textContent = t("panelDone"); $("tell").textContent = t("tell"); $("on-phone").textContent = t("onPhone");
   if (phone.matches) { if (media.size) $("whole").append($("language")); else $("export").before($("language")); }
   if (!media.size) drawStart(goOn);
   $("ratios").replaceChildren(...Object.entries(RATIOS).map(([r]) => { const [w, h] = r.split(":"); return el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, el("i", { style: `aspect-ratio:${w}/${h}` }), r); }));
@@ -651,7 +655,7 @@ const choose = (accept) => { $("file").accept = accept; $("file").click(); }, ev
 $("panel").onclick = () => panel(true); $("done").onclick = () => panel(false); phone.onchange = () => { arrange(); refresh(); };
 $("sample").onclick = openSample; $("add").onclick = $("empty-add").onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
 $("file").onchange = async () => { const files = [...$("file").files]; $("file").value = ""; await addFiles(files); };
-$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
+$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("tell").onclick = () => ai.told(); $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
 $("undo").onclick = () => travel(past, future); $("redo").onclick = () => travel(future, past); $("language").onclick = () => { switchLanguage(); refresh(); drawFiles(); };
 $("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("scroll").scrollLeft = pad + now * scale - $("scroll").clientWidth / 2; };
 $("scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); $("zoom").value = zoom = Math.min(100, Math.max(0, zoom - e.deltaY / 6)); $("zoom").oninput({ target: $("zoom") }); }, { passive: false });

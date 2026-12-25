@@ -93,6 +93,13 @@ test("many steps of one kind are one line that unfolds; a letter written during 
   const letter = at("cutpage-ai", "do.json"), put = (steps) => writeFileSync(letter, JSON.stringify({ steps })); put([{ tool: "look", input: { count: 30 } }, { tool: "find_scenes", input: { file: "rgb.mp4" } }, { tool: "look", input: { count: 29 } }]); await page.locator("#agent").waitFor(); await wait(450); put([{ tool: "set_shape", input: { ratio: "1:1" } }]);
   await until(() => !existsSync(letter), 20_000); assert.equal(JSON.parse(readFileSync(at("cutpage-ai", "done.json"), "utf8")).answers[0].tool, "set_shape");
 });
+test("three agents with letters of their own work at once; one waits for the person meanwhile", async (t) => {
+  const { page, at, send, edit } = await open(t, newFolder(t, "rgb.mp4")); await send(["add", { file: "rgb.mp4", track: "clips" }]);
+  const box = (kind, who) => at("cutpage-ai", `${kind}-${who}.json`), put = (who, ...steps) => writeFileSync(box("do", who), JSON.stringify({ steps })), answer = async (who) => { await until(() => !existsSync(box("do", who)), 20_000); return JSON.parse(readFileSync(box("done", who), "utf8")).answers; };
+  put("Ada", { tool: "wait_for_person" }); put("Mia", { tool: "add_text", input: { text: "Mia", at: 0, length: 1 } }, { tool: "look", input: { count: 2 } }); put("Leo", { tool: "split", input: { time: 3 } }, { tool: "look", input: { count: 2 } });
+  const [mia, leo] = [await answer("Mia"), await answer("Leo")]; assert.ok(mia.every((x) => !x.error) && leo.every((x) => !x.error)); assert.notEqual(mia[1].picture, leo[1].picture); assert.ok(existsSync(at(mia[1].picture))); assert.ok(existsSync(box("do", "Ada")));
+  await until(() => edit().texts.length === 1 && edit().clips.length === 2); await page.fill("#wish", "red only"); await page.click("#tell"); const [ada] = await answer("Ada"); assert.deepEqual([ada.said, ada.wish], [true, "red only"]);
+});
 test("fields written beside the tool's name are taken as its input", async (t) => {
   const { place, page, edit } = await open(t, newFolder(t, "rgb.mp4")), letter = join(place, "cutpage-ai/do.json"); writeFileSync(letter, JSON.stringify({ steps: [{ tool: "add", file: "rgb.mp4", track: "clips", end: 4 }, { tool: "get_project" }] })); await until(() => !existsSync(letter)); await lasts(page, 4); assert.equal(edit().clips.length, 1);
 });

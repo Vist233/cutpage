@@ -45,7 +45,7 @@ test("wrong calls say what to do and change nothing", async () => {
 
 test("the pointer goes to what is changed, and the person can stop it", async () => {
   const { page, errors } = await start("rgb.$", "white.png"), { clips } = await call(page, "get_project");
-  const [, at] = await Promise.all([call(page, "remove", { ids: [clips[1].id] }), (async () => { await page.locator("#pointer").waitFor(); await page.waitForTimeout(470); return [await boxOf(page, "#pointer"), await boxOf(page, "#clips .item:last-child"), await page.locator("#pointer b").innerText()]; })()]);
+  const [, at] = await Promise.all([call(page, "remove", { ids: [clips[1].id] }), (async () => { await page.locator(".pointer").waitFor(); await page.waitForTimeout(470); return [await boxOf(page, ".pointer"), await boxOf(page, "#clips .item:last-child"), await page.locator(".pointer b").innerText()]; })()]);
   assert.ok(at[0].x >= at[1].x && at[0].x <= at[1].x + at[1].width && at[0].y >= at[1].y && at[0].y <= at[1].y + at[1].height, JSON.stringify(at)); assert.equal(at[2], "remove"); assert.equal(await length(page), 6);
   assert.equal(await page.locator("#agent span").innerText(), "AI is editing"); const going = call(page, "split", { time: 3 }); await page.locator("#agent button").click(); assert.match((await going).error, /stopped you/);
   assert.match((await call(page, "split", { time: 3 })).error, /Ask them before you go on/); assert.equal(await page.locator("#clips .item").count(), 1);
@@ -79,4 +79,26 @@ test("browsers with WebMCP get the same tools, in the older and the newer form",
 
 test("a person gets the words for their AI", async () => {
   const { page, errors } = await visit(await newContext()); await add(page, "rgb.$"); await page.click("#ai"); assert.match(await page.locator("dialog textarea").inputValue(), /cutpage\.help\(\)/); await page.locator("dialog").getByRole("button", { name: "Close" }).click(); assert.deepEqual(errors, []);
+});
+
+test("several agents: each has a pointer of its own, they move at the same time, and every step arrives", async () => {
+  const { page, errors } = await start("rgb.$"), as = (who, name, input) => page.evaluate(([w, n, i]) => window.cutpage.run(n, i, { as: w }).catch((e) => ({ error: e.message })), [who, name, input]);
+  const work = Promise.all([as("Mia", "add_text", { text: "one", at: 0, length: 1 }), as("Leo", "split", { time: 3 }), as("Ada", "set_shape", { ratio: "1:1" })]);
+  await page.waitForFunction(() => [...document.querySelectorAll(".pointer")].filter((p) => !p.hidden).length === 3); const seen = await page.locator(".pointer").evaluateAll((all) => all.map((p) => [p.innerText, getComputedStyle(p.querySelector("path")).fill]));
+  assert.deepEqual(seen.map(([text]) => text.trim()).sort(), ["Ada · set shape", "Leo · split", "Mia · add text"]); assert.equal(new Set(seen.map(([, fill]) => fill)).size, 3); assert.match(await page.locator("#agent span").innerText(), /^3 AIs are editing/);
+  for (const result of await work) assert.equal(result.error, undefined); const p = await call(page, "get_project"); assert.deepEqual([p.texts.length, p.clips.length, p.ratio], [1, 2, "1:1"]); assert.match(await page.locator("#steps").innerText(), /Leo/);
+  assert.match((await as("Mia", "undo")).error, /Several agents/); await fast(page);
+  const many = await page.evaluate(() => Promise.all(["Mia", "Leo", "Ada", "Tom", "Eva"].flatMap((w) => [1, 2, 3, 4].map((n) => window.cutpage.run("add_text", { text: `${w}${n}`, at: n, length: 0.5 }, { as: w }))))); assert.equal(many.length, 20); assert.equal((await call(page, "get_project")).texts.length, 21); assert.deepEqual(errors, []);
+});
+
+test("work on a file does not keep another agent waiting", async () => {
+  const { page, errors } = await start("rgb.$"); await fast(page);
+  const order = await page.evaluate(async () => { const done = []; await Promise.all([window.cutpage.run("wait_for_person", { seconds: 2 }, { as: "Mia" }).then(() => done.push("Mia")), window.cutpage.run("split", { time: 3 }, { as: "Leo" }).then(() => done.push("Leo"))]); return done; }); assert.deepEqual(order, ["Leo", "Mia"]); assert.deepEqual(errors, []);
+});
+
+test("the person calls the AI: it waits, gets the wish, and misses nothing between two calls", async () => {
+  const { page, errors } = await start("rgb.$"); await fast(page); assert.ok(!(await page.locator("#tell").isVisible()));
+  const waits = call(page, "wait_for_person"); await page.locator("#tell").waitFor(); await page.locator("#clips .item").click(); assert.ok(await page.locator("#tell").isVisible(), "also while an item is chosen"); if (!(await page.locator("#wish").count())) await page.locator("#side button").first().click(); await page.fill("#wish", "shorter, please"); await page.click("#tell"); const heard = await waits; assert.equal(await page.locator("#ai").isVisible(), true); assert.deepEqual([heard.said, heard.wish], [true, "shorter, please"]); assert.ok(!(await page.locator("#tell").isVisible()));
+  assert.deepEqual(await call(page, "wait_for_person", { seconds: 1 }), { said: false }); assert.ok(await page.locator("#tell").isVisible()); await page.fill("#wish", "now longer"); await page.click("#tell"); assert.ok(!(await page.locator("#tell").isVisible()));
+  const later = await call(page, "wait_for_person", { seconds: 1 }); assert.deepEqual([later.said, later.wish], [true, "now longer"]); assert.deepEqual(await call(page, "wait_for_person", { seconds: 1 }), { said: false }); assert.deepEqual(errors, []);
 });
