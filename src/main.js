@@ -264,20 +264,23 @@ async function prepare(file, id) {
   loadThumbs(m, changed).catch(report);
   return m;
 }
-async function addFiles(list) {
-  await ready;
+// Opens files and, unless `onto` is false, puts them onto the timeline. Returns what could not be opened.
+async function addFiles(list, onto = true) {
+  await ready; const problems = [];
   for (const file of list) {
-    if (/\.(srt|vtt)$/i.test(file.name)) { addSubtitles(await file.text(), file.name); continue; }
+    if (/\.(srt|vtt)$/i.test(file.name)) { if (onto) addSubtitles(await file.text(), file.name); else problems.push(`${file.name}: subtitles are no file for the timeline; give their words to add_subtitles`); continue; }
     try {
-      const first = !project.clips.length && !project.music.length, m = folder ? await fromFolder(file) : await prepare(file);
+      const m = folder ? await fromFolder(file) : await prepare(file), first = !project.clips.length && !project.music.length && (onto || (!past.length && project.ratio === emptyProject().ratio && !project.texts.length && ![...media.values()].some((x) => x !== m && x.width))); // asked after the reading: another agent may have worked meanwhile
       if (!folder) keepFile(m, file);
       if (m.silent) say(`${file.name} ${t("silentCodec")} ${m.silent}`);
       if (first && m.width) project.ratio = m.width > m.height * 1.1 ? "16:9" : m.height > m.width * 1.1 ? "9:16" : "1:1";
-      place(m);
-    } catch (error) { report(error); say(`${file.name} ${error.message.startsWith("codec ") ? `${t("badCodec")} ${error.message.slice(6)}` : t("badFormat")}`); }
+      if (onto) place(m);
+    } catch (error) { report(error); problems.push(`${file.name}: ${error.message}`); say(`${file.name} ${error.message.startsWith("codec ") ? `${t("badCodec")} ${error.message.slice(6)}` : t("badFormat")}`); }
   }
   drawFiles();
-  if (phone.matches) { selected = null; panel(false); refresh(); }
+  if (!onto && (!$("empty").hidden || !total(project))) refresh(); // the page is no longer empty
+  if (onto && phone.matches) { selected = null; panel(false); refresh(); }
+  return problems;
 }
 // A file that is added while a folder is open is copied into it.
 async function fromFolder(file) {
@@ -687,6 +690,8 @@ const choose = (accept) => { $("file").accept = accept; $("file").click(); }, ev
 $("panel").onclick = () => panel(true); $("done").onclick = () => panel(false); phone.onchange = () => { hold(false); arrange(); refresh(); };
 $("sample").onclick = openSample; $("add").onclick = $("empty-add").onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
 $("file").onchange = async () => { const files = [...$("file").files]; $("file").value = ""; await addFiles(files); };
+// For agents: opens files and leaves the timeline alone. `done` counts the finished rounds, `problems` tells what the last one could not open.
+$("bring").onchange = async () => { const files = [...$("bring").files], { dataset } = $("bring"); $("bring").value = ""; dataset.problems = JSON.stringify(await addFiles(files, false)); dataset.done = Number(dataset.done ?? 0) + 1; };
 $("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("select").onclick = () => hold(false); $("blade").onclick = () => hold(!blade); $("cut-left").onclick = () => away("left"); $("cut-right").onclick = () => away("right"); $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("tell").onclick = () => { ai.told($("reply").value.trim()); $("reply").value = ""; }; $("reply").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $("tell").click(); } }; $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
 $("undo").onclick = () => travel(past, future); $("redo").onclick = () => travel(future, past); $("language").onclick = () => { switchLanguage(); refresh(); drawFiles(); };
 $("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("scroll").scrollLeft = pad + now * scale - $("scroll").clientWidth / 2; };

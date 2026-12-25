@@ -1,6 +1,6 @@
 // Writes the finished video in the browser.
 import { Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget, StreamTarget, CanvasSource, AudioBufferSource, getFirstEncodableVideoCodec, getFirstEncodableAudioCodec } from "mediabunny";
-import { FrameReader, placeSound } from "./media.js";
+import { FrameReader, StillReader, placeSound } from "./media.js";
 import { layout, total, picturesAt, sizeFor } from "./project.js";
 import { drawMoment } from "./picture.js";
 
@@ -25,16 +25,21 @@ export async function mix(pieces, from, until, sampleRate) {
   return context.startRendering();
 }
 
-const newReader = (item, media, w, h) => new FrameReader(media.get(item.media), Math.max(w, h) * (item.fit === "contain" ? 1 : 2) * item.zoom);
+// The longest side at which an item is needed in a picture of this size.
+const longest = (item, w, h) => Math.max(w, h) * (item.fit === "contain" ? 1 : 2) * item.zoom;
 // The pictures at the given times (in rising order), each on its own canvas.
-export async function takePictures(project, media, times, height) {
-  const [w, h] = sizeFor(project.ratio, height), readers = new Map(), pictures = [];
+export async function takePictures(edit, media, times, height) {
+  const project = structuredClone(edit); // others may go on editing meanwhile
+  const [w, h] = sizeFor(project.ratio, height), readers = new Map(), pictures = [], moments = times.map((time) => picturesAt(project, time));
   try {
-    for (const time of times) {
-      const seen = picturesAt(project, time), canvas = new OffscreenCanvas(w, h);
+    for (const [i, seen] of moments.entries()) {
+      const canvas = new OffscreenCanvas(w, h);
       for (const [id, r] of readers) if (!seen.some((p) => p.item.id === id)) { r.close(); readers.delete(id); }
-      for (const p of seen) { if (!readers.has(p.item.id)) readers.set(p.item.id, newReader(p.item, media, w, h)); await readers.get(p.item.id).seek(p.time); }
-      drawMoment(canvas.getContext("2d", { alpha: false }), project, time, (item) => readers.get(item.id));
+      for (const { item } of seen) {
+        if (!readers.has(item.id)) readers.set(item.id, new StillReader(media.get(item.media), longest(item, w, h), moments.flat().filter((p) => p.item.id === item.id).map((p) => p.time)));
+        await readers.get(item.id).next();
+      }
+      drawMoment(canvas.getContext("2d", { alpha: false }), project, times[i], (item) => readers.get(item.id));
       pictures.push(canvas);
     }
     return pictures;
@@ -63,7 +68,7 @@ export async function exportVideo(project, media, { height, rate, writable, sign
       const time = i / rate, seen = picturesAt(project, time);
       if (sound && time >= heard && heard < length) await addSound();
       for (const [id, r] of readers) if (!seen.some((p) => p.item.id === id)) { r.close(); readers.delete(id); }
-      for (const { item } of seen) if (!reader(item)) readers.set(item.id, newReader(item, media, w, h));
+      for (const { item } of seen) if (!reader(item)) readers.set(item.id, new FrameReader(media.get(item.media), longest(item, w, h)));
       await Promise.all(seen.map((p) => reader(p.item).seek(p.time)));
       drawMoment(context, project, time, reader);
       await picture.add(time, 1 / rate);

@@ -58,7 +58,8 @@ async function soundFacts(project, media) {
   if (silentFrom !== null && length - silentFrom >= 2) quiet.push([round(silentFrom), round(length)]);
   return { peakDecibels: decibel(peak), averageDecibels: decibel(Math.sqrt(sum / count)), ...(peak > 1 ? { tooLoud: "The sound is distorted: turn something down." } : {}), silentForTwoSecondsOrMore: quiet };
 }
-export async function check(project, media) {
+export async function check(edit, media) {
+  const project = structuredClone(edit); // others may go on editing meanwhile
   await Promise.all([...project.clips, ...project.music].map((x) => media.get(x.media).listening));
   const [w, h] = [1280, 720], space = new OffscreenCanvas(...(project.ratio === "9:16" ? [h, w] : project.ratio === "1:1" ? [h, h] : project.ratio === "4:5" ? [h, 900] : [w, h])), context = space.getContext("2d");
   const box = (x) => { const b = drawText(context, x, space.width, space.height); return { left: b.x, top: b.y, w: b.w, h: b.h, W: space.width, H: space.height }; };

@@ -136,3 +136,10 @@ for (const model of process.env.MODELS?.split(",") || []) test(`${model} cuts ou
   const p = edit(), said = (await send(["transcribe", { language: "english" }])).answers[0].sentences.map((s) => s[2]).join(" "); console.log(`${steps} rounds; now it says: ${said}`); console.log(JSON.stringify(p).slice(0, 1500));
   assert.equal(said.match(/open the settings/gi)?.length, 1, "the slip is gone, the good try is there"); assert.match(said, /language/i); assert.ok(p.texts.length >= 1 && p.music.length === 1); assert.ok(p.music[0].curve?.length, "the music is lowered"); const long = await seconds(page); assert.ok(p.texts.every((x) => x.at + x.length <= long + 0.1)); assert.ok(p.music[0].at + p.music[0].end - p.music[0].start <= long + 0.3, "the music ends with the video");
 });
+
+test("files an agent opens are copied into the folder once, and a shape the person chose stays", async (t) => {
+  const place = newFolder(t); writeFileSync(join(place, "cutpage.json"), JSON.stringify({ rev: 1, ratio: "1:1", wish: "", notes: [], clips: [], overlays: [], music: [], texts: [{ text: "Hi", at: 0, length: 2 }] }));
+  const { page, errors, at, edit } = await open(t, place), bring = async (...names) => { const had = await page.evaluate(() => Number(document.querySelector("#bring").dataset.done ?? 0)); await page.setInputFiles("#bring", names.map((n) => join(source, n))); await page.waitForFunction((n) => Number(document.querySelector("#bring").dataset.done) > n, had); };
+  assert.equal(edit().ratio, "1:1"); assert.ok(await page.locator("#empty").isVisible()); await bring("rgb.mp4", "song.mp3"); assert.ok(await page.locator("#empty").isHidden()); assert.ok(await page.locator("#text").isEnabled()); await bring("rgb.mp4"); await wait(1500);
+  assert.ok(existsSync(at("rgb.mp4")) && existsSync(at("song.mp3"))); assert.equal(await page.locator(".file").count(), 2); assert.deepEqual([edit().ratio, edit().clips.length, edit().music.length, edit().texts.length], ["1:1", 0, 0, 1]); assert.deepEqual(errors, []);
+});

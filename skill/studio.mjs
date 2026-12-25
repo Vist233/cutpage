@@ -27,6 +27,7 @@ const context = await chromium.launchPersistentContext(join(folder, ".chrome"), 
 const page = context.pages()[0] ?? (await context.newPage()), saved = [];
 page.on("download", async (d) => { const to = join(folder, d.suggestedFilename()); await d.saveAs(to); saved.push(to); });
 await page.goto(pathToFileURL(file).href); await page.waitForFunction(() => window.cutpage);
+if (!(await page.locator("#bring").count())) { await context.close(); console.error(`${file} is older than this studio. Delete it and start again; the latest one is fetched.`); process.exit(1); }
 writeFileSync(join(folder, "TOOLS.md"), await page.evaluate(() => window.cutpage.help())); // always fits the version that is open
 
 let pictures = 0, camera = null;
@@ -56,15 +57,22 @@ async function film({ to, stop }) {
   camera = { cdp, out, name, timer: setInterval(() => { for (const due = ((Date.now() - began) / 1000) * RATE; written < due; written++) out.stdin.write(last); }, 1000 / RATE) };
   return { film: name, running: true };
 }
+let opening = Promise.resolve();
+async function bring(names) {
+  const rounds = () => page.evaluate(() => Number(document.querySelector("#bring").dataset.done ?? 0)), before = await rounds();
+  await page.setInputFiles("#bring", names.map(inside));
+  await page.waitForFunction((n) => Number(document.querySelector("#bring").dataset.done ?? 0) > n, before, { timeout: 600_000 });
+  return JSON.parse(await page.evaluate(() => document.querySelector("#bring").dataset.problems));
+}
 const actions = {
   async run(body, as) { const steps = Array.isArray(body) ? body : body.steps ?? [body], done = []; for (const s of steps) { try { done.push(await step(s, as)); } catch (error) { return { done, error: `${s.tool}: ${error.message.replace(/^page\.evaluate: (Error: )?/, "").split("\n    at ")[0]}` }; } } return Array.isArray(body) || body.steps ? { done } : done[0]; },
   async files(names, as) {
-    const have = await page.locator(".file").count(), before = new Set((await project(as)).clips.map((c) => c.id)), music = new Set((await project(as)).music.map((c) => c.id));
-    await page.setInputFiles("#file", names.map(inside)); await page.waitForFunction((n) => document.querySelectorAll(".file").length >= n, have + names.length, { timeout: 600_000 });
-    // The page puts what a person adds onto the timeline; an agent chooses the good parts first.
-    const now = await project(as), ids = [...now.clips.filter((c) => !before.has(c.id)), ...now.music.filter((c) => !music.has(c.id))].map((c) => c.id);
-    if (ids.length) await page.evaluate(([list, who]) => window.cutpage.run("remove", { ids: list }, { as: who }), [ids, as]);
-    return { files: now.files };
+    if (!Array.isArray(names) || names.some((n) => typeof n !== "string")) throw new Error('Send a list of file names: ["a.mp4", "title.png"]');
+    await project(as); // the person may have stopped everybody: then nothing is opened
+    // One call after the other: the page tells when a round is finished, not whose it was. Only this part waits, not the steps of an agent.
+    const mine = opening.then(() => (names.length ? bring(names) : [])); opening = mine.catch(() => {});
+    const problems = await mine, now = await project(as).catch(() => null), files = now?.files ?? `${names.length - problems.length} opened; the person has stopped the agents meanwhile`;
+    return problems.length ? { files, error: `Not opened: ${problems.join("; ")}` } : { files };
   },
   film, async save(body, as) { const to = join(folder, "edit.json"); writeFileSync(to, JSON.stringify(await project(as), null, 1)); return { saved: to }; },
   async picture() { const to = join(folder, "pictures", `page-${++pictures}.png`); await page.screenshot({ path: to }); return { picture: to }; },

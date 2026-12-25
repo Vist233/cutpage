@@ -41,12 +41,15 @@ export async function loadThumbs(media, changed) {
   changed();
 }
 
+const SLACK = 0.0005; // seconds a time may be too early for a frame and still mean it
+const placeIn = (media, time) => Math.max(0, Math.min(time, media.duration - 0.001)) + media.base;
+
 // Pictures of the file itself, `tall` pixels high.
 export async function picturesOfFile(media, times, tall) {
   const high = Math.min(tall, media.height), size = { width: Math.max(2, Math.round((high * media.width) / media.height)), height: Math.max(2, high) }, take = (source) => { const c = new OffscreenCanvas(size.width, size.height); c.getContext("2d").drawImage(source, 0, 0, size.width, size.height); return c; };
   if (media.picture) return times.map(() => take(media.picture));
   const out = [], sink = new CanvasSink(media.video, { ...size, fit: "fill", poolSize: 2 });
-  for await (const frame of sink.canvasesAtTimestamps(times.map((t) => Math.min(t, media.duration - 0.001) + media.base))) out.push(take(frame?.canvas ?? new OffscreenCanvas(1, 1)));
+  for await (const frame of sink.canvasesAtTimestamps(times.map((t) => placeIn(media, t) + SLACK))) out.push(take(frame?.canvas ?? new OffscreenCanvas(1, 1)));
   return out;
 }
 // The seconds at which the whole picture changes from one frame to the next, and stays changed: a flash is no new scene. Every frame is decoded once.
@@ -95,28 +98,46 @@ export async function loadLevels(media, changed) {
   changed();
 }
 
+// The size of a picture whose longer side is at most `largest`; also of a very flat one at least one pixel.
+const within = (media, largest) => { const scale = Math.min(1, largest / Math.max(media.width, media.height)); return { width: Math.max(1, Math.round(media.width * scale)), height: Math.max(1, Math.round(media.height * scale)), fit: "fill" }; };
+
+// Stills at `times`, which rise: no frame is decoded twice, and only the pictures that are asked for are drawn, not every frame on the way to them.
+export class StillReader {
+  constructor(media, largest, times) {
+    this.media = media; this.current = null;
+    if (!media.video) return;
+    this.sink = new CanvasSink(media.video, { ...within(media, largest), poolSize: 1 });
+    this.stills = this.sink.canvasesAtTimestamps(times.map((time) => placeIn(media, time) + SLACK));
+  }
+  picture() { return this.media.picture || this.current?.canvas || null; }
+  // Goes to the next of the times.
+  async next() {
+    if (!this.sink) return;
+    this.current = (await this.stills.next()).value ?? null;
+    if (!this.current) for await (const first of this.sink.canvases()) { this.current = first; break; } // the picture begins later than the sound
+  }
+  close() { this.stills?.return().catch(() => {}); if (this.current) this.current.canvas.width = this.current.canvas.height = 0; this.current = this.stills = this.sink = null; }
+}
+
 // Gives the frames of one clip in order. Going forward is cheap; a jump starts the decoder again.
 export class FrameReader {
   constructor(media, largest) {
     this.media = media; this.current = null; this.next = null; this.frames = null; this.queue = Promise.resolve();
-    if (media.video) {
-      const scale = Math.min(1, largest / Math.max(media.width, media.height));
-      this.sink = new CanvasSink(media.video, { width: Math.round(media.width * scale), height: Math.round(media.height * scale), fit: "fill", poolSize: 5 });
-    }
+    if (media.video) this.sink = new CanvasSink(media.video, { ...within(media, largest), poolSize: 5 });
   }
   picture() { return this.media.picture || this.current?.canvas || null; }
   // Calls run one after the other, because they share one decoder.
   seek(time) { return (this.queue = this.queue.then(() => this.read(time), () => this.read(time))); }
   async read(time) {
     if (!this.sink || this.closed) return;
-    const at = Math.min(time, this.media.duration - 0.001) + this.media.base;
-    if (!this.frames || (this.current && at < this.current.timestamp - 0.0005) || at > (this.next || this.current || { timestamp: -9 }).timestamp + 2) {
+    const at = placeIn(this.media, time);
+    if (!this.frames || (this.current && at < this.current.timestamp - SLACK) || at > (this.next || this.current || { timestamp: -9 }).timestamp + 2) {
       await this.frames?.return();
       this.frames = this.sink.canvases(at);
       this.current = (await this.frames.next()).value || null;
       this.next = (await this.frames.next()).value || null;
     }
-    while (this.next && this.next.timestamp <= at + 0.0005) { this.current = this.next; this.next = (await this.frames.next()).value || null; }
+    while (this.next && this.next.timestamp <= at + SLACK) { this.current = this.next; this.next = (await this.frames.next()).value || null; }
   }
   close() { this.closed = true; this.queue.finally(() => this.frames?.return()).catch(() => {}); }
 }
