@@ -102,3 +102,11 @@ test("the person calls the AI: it waits, gets the wish, and misses nothing betwe
   assert.deepEqual(await call(page, "wait_for_person", { seconds: 1 }), { said: false }); assert.ok(await page.locator("#tell").isVisible()); await page.fill("#wish", "now longer"); await page.click("#tell"); assert.ok(!(await page.locator("#tell").isVisible()));
   const later = await call(page, "wait_for_person", { seconds: 1 }); assert.deepEqual([later.said, later.wish], [true, "now longer"]); assert.deepEqual(await call(page, "wait_for_person", { seconds: 1 }), { said: false }); assert.deepEqual(errors, []);
 });
+
+test("person and AI talk: it says what it did, the person points at a clip and answers with Enter", async () => {
+  const { page, errors } = await start("rgb.$"); await fast(page); await call(page, "split", { time: 3 });
+  const waits = call(page, "wait_for_person", { say: "I cut it in two. <b>Right?</b>" }); await page.locator("#said").waitFor(); assert.equal(await page.locator("#said").innerText(), "I cut it in two. <b>Right?</b>");
+  await page.locator("#clips .item").nth(1).click(); await page.fill("#reply", "make this slower"); await page.press("#reply", "Enter"); const heard = await waits; assert.deepEqual([heard.said, heard.message, heard.selected], [true, "make this slower", heard.clips[1].id]);
+  assert.ok(await page.locator("#said").isHidden()); assert.ok(await page.locator("#reply").isHidden()); assert.equal(await page.inputValue("#reply"), "");
+  assert.equal((await call(page, "wait_for_person", { say: "Done.", seconds: 1 })).said, false); await page.fill("#reply", "one"); await page.click("#tell"); assert.equal((await call(page, "wait_for_person", { seconds: 1 })).message, "one"); assert.deepEqual(errors, []);
+});

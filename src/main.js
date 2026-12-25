@@ -1,4 +1,4 @@
-import { emptyProject, layout, lengthOf, total, picturesAt, split, splitFree, duplicate, lift, lower, LOOK, LIMITS, trim, reorder, remove, cutSilence, readSubtitles, writeSubtitles, sizeFor, newId, RATIOS } from "./project.js";
+import { emptyProject, layout, lengthOf, total, picturesAt, clipAt, duplicate, lift, lower, LOOK, LIMITS, trim, reorder, remove, cutSilence, readSubtitles, writeSubtitles, sizeFor, newId, RATIOS, cutItem, cutAway } from "./project.js";
 import { openMedia, loadThumbs, loadLevels, FrameReader, placeSound, LEVEL_RATE } from "./media.js";
 import { drawMoment, drawText, textsAt, overlayBox } from "./picture.js";
 import { exportVideo, takePictures, soundPieces, bitrateFor, chooseFormat } from "./export.js";
@@ -328,7 +328,20 @@ function drawNotes() {
   return project.notes.map((n) => el("div", { className: "note" }, el("div", { className: "row" }, el("button", { className: "plain", onclick: () => goTo(n.at) }, icon("note"), el("time", {}, stamp(n.at))), el("span", { className: "space" }), el("button", { className: "plain", ariaLabel: t("remove"), onclick: () => change(() => { project.notes = project.notes.filter((x) => x.id !== n.id); }) }, icon("close"))),
     el("textarea", { rows: 2, value: n.text, ariaLabel: `${t("noteHere")} ${stamp(n.at)}`, placeholder: t("noteTimeExample"), oninput: (e) => { if (first) { remember(); first = false; } project.notes.find((x) => x.id === n.id).text = e.target.value; drawButtons(); }, onblur: () => { first = true; } })));
 }
-function splitHere() { change(() => { const at = find(selected); const id = ["music", "overlays"].includes(at?.track) ? splitFree(project, at.track, selected, now) : split(project, now); if (id) selected = id; }); }
+// A change that may turn out to be none leaves no trace in the history.
+function attempt(action) { const later = [...future], was = JSON.stringify(project); change(action); if (JSON.stringify(project) !== was) return; past.pop(); future.push(...later); drawButtons(); }
+function cut(track, id, time) { attempt(() => { selected = cutItem(project, track, id, time) || selected; }); }
+function splitHere() { const at = find(selected); if (at && at.track !== "clips") cut(at.track, selected, now); else cut("clips", null, now); }
+function away(side) {
+  const at = find(selected), free = at && at.track !== "clips" ? at : null;
+  attempt(() => { const to = cutAway(project, side, now, free, (x) => media.get(x.media).duration); if (to === null) return; now = to; if (!free) selected = clipAt(project.clips, side === "left" ? now : now - 0.01)?.clip.id ?? null; });
+}
+// The mouse is one of two tools, as in other editors. The blade stays until the person changes back: a click cuts, and the picture shows the moment under the mouse.
+let blade = false, rest = null; // rest: where the playhead was before the mouse came with the blade
+function hold(on) { blade = on && !phone.matches; rest = null; document.body.classList.toggle("blade", blade); $("select").ariaPressed = String(!blade); $("blade").ariaPressed = String(blade); }
+const timeAt = (x) => Math.min(total(project), Math.max(0, (x - $("lanes").getBoundingClientRect().left - pad) / scale));
+function nextCut(way) { const all = [0, ...layout(project.clips).map((p) => p.at + p.length), ...project.notes.map((n) => n.at)].sort((a, b) => a - b), to = way > 0 ? all.find((x) => x > now + 0.02) : all.findLast((x) => x < now - 0.02); if (to !== undefined) goTo(to); }
+function magnify(by) { $("zoom").value = zoom = by ? Math.min(100, Math.max(0, zoom + by)) : 0; $("zoom").oninput({ target: $("zoom") }); }
 function copySelected() { const at = find(selected); if (at) change(() => { selected = duplicate(project, at.track, selected); }); }
 function removeSelected() { if (selected) change(() => remove(project, selected)); }
 
@@ -337,7 +350,7 @@ function removeSelected() { if (selected) change(() => remove(project, selected)
 const stamp = (s, fine = true) => { const v = Math.max(0, s); return `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")}${fine ? `.${Math.floor((v % 1) * 10)}` : ""}`; };
 function drawButtons() {
   const length = total(project);
-  name($("play"), playing ? "pause" : "play", t(playing ? "pause" : "play")); for (const id of ["play", "export", "split", "silence", "record", "note"]) $(id).disabled = !length; name($("record"), "mic", t(recording ? "recordStop" : "record")); $("record").classList.toggle("hot", Boolean(recording)); $("fresh").disabled = !media.size && !folder;
+  name($("play"), playing ? "pause" : "play", t(playing ? "pause" : "play")); for (const id of ["play", "export", "blade", "cut-left", "cut-right", "split", "silence", "record", "note"]) $(id).disabled = !length; name($("record"), "mic", t(recording ? "recordStop" : "record")); $("record").classList.toggle("hot", Boolean(recording)); $("fresh").disabled = !media.size && !folder;
   $("text").disabled = $("subtitles").disabled = !media.size; $("remove").disabled = $("duplicate").disabled = !selected; $("undo").disabled = !past.length; $("redo").disabled = !future.length;
   document.body.classList.toggle("picked", Boolean(selected)); name($("panel"), "sliders", t(selected ? "adjust" : "whole"));
 }
@@ -486,21 +499,33 @@ function pick(item) { selected = item.id; stop(); drawTimeline(); drawSide(); dr
 // With a finger: a tap picks an item, its edges can then be pulled, and after a moment of holding it can be moved.
 function grab(event, item, track) {
   if (event.button) return;
+  if (blade) { const time = timeAt(event.clientX), act = () => { rest = null; now = time; cut(track, item.id, time); }; event.stopPropagation(); if (event.pointerType === "touch") tap(event, act); else act(); return; }
   const node = event.currentTarget, box = node.getBoundingClientRect();
   if (event.pointerType !== "touch") return pull(event, item, track, box, EDGE);
   if (!event.isPrimary) return;
   if (item.id === selected && Math.min(event.clientX - box.left, box.right - event.clientX) < FINGER_EDGE) return pull(event, item, track, box, FINGER_EDGE);
   tap(event, () => pick(item), () => { navigator.vibrate?.(12); pull(event, item, track, box, 0); document.querySelector(`.item[data-id="${item.id}"]`)?.classList.add("moving"); });
 }
+const STICKY = 7; // pixels
+function stopsFor(item, track) {
+  const free = ["overlays", "texts", "music"].flatMap((name) => project[name].filter((x) => x !== item).flatMap((x) => [x.at, x.at + (name === "texts" ? x.length : lengthOf(x))]));
+  return [now, ...project.notes.map((n) => n.at), ...free, ...(track === "clips" ? [] : [0, ...layout(project.clips).map((p) => p.at + p.length)])];
+}
 function pull(event, item, track, box, wide) {
   const edge = !wide ? null : event.clientX - box.left < wide ? "start" : box.right - event.clientX < wide ? "end" : null, before = { ...item }, pixels = scale, scroll = $("scroll").scrollLeft;
   selected = item.id; stop(); drawSide(); drawButtons(); holding = true;
   for (const node of document.querySelectorAll(".item")) node.classList.toggle("on", node.dataset.id === item.id);
   let started = false, index = null;
+  // While it is pulled, an item stops at the playhead, at notes and at the edges of others. Alt lets it pass.
+  const long = track === "texts" ? before.length : lengthOf(before), begins = track === "clips" ? layout(project.clips).find((p) => p.clip === item).at : before.at, stops = stopsFor(item, track), mine = edge === "start" ? [begins] : edge === "end" ? [begins + long] : [begins, begins + long];
   const node = () => document.querySelector(`.item[data-id="${item.id}"]`);
-  drag(event, (dx) => {
+  drag(event, (dx, dy, e) => {
     if (!started) { if (Math.abs(dx) < 4) return; started = true; remember(); }
-    const seconds = (dx + $("scroll").scrollLeft - scroll) / pixels;
+    let seconds = (dx + $("scroll").scrollLeft - scroll) / pixels;
+    if (edge || track !== "clips") {
+      const near = e.altKey ? [] : mine.flatMap((x) => stops.map((to) => ({ to, by: to - x }))).filter(({ by }) => Math.abs(by - seconds) * pixels < STICKY).sort((a, b) => Math.abs(a.by - seconds) - Math.abs(b.by - seconds)), mark = $("mark");
+      mark.hidden = !near.length; if (near.length) { seconds = near[0].by; mark.style.cssText = `left:${pad - 1 + near[0].to * pixels}px;top:${$("ruler").offsetHeight}px;bottom:0`; }
+    }
     if (edge && track === "texts") { Object.assign(item, before); if (edge === "start") { const by = Math.max(-item.at, Math.min(seconds, item.length - 0.2)); item.at += by; item.length -= by; } else item.length = Math.max(0.2, item.length + seconds); }
     else if (edge) { Object.assign(item, before); trim(item, edge, seconds, media.get(item.media).duration); if (track !== "clips" && edge === "start") item.at = Math.max(0, before.at + (item.start - before.start) / (item.speed || 1)); }
     else if (track !== "clips") item.at = Math.max(0, before.at + seconds);
@@ -515,7 +540,9 @@ function pull(event, item, track, box, wide) {
     drawTimeline(); show();
   }, () => { holding = false; $("mark").hidden = true; if (!started) node()?.classList.remove("moving"); if (index !== null) reorder(project.clips, item.id, index); if (started) refresh(); else if (!phone.matches) { const x = event.clientX - $("lanes").getBoundingClientRect().left - pad; now = Math.min(total(project), Math.max(0, x / scale)); show(); } });
 }
-$("ruler").onpointerdown = (e) => { const at = (x) => goTo((x - $("lanes").getBoundingClientRect().left - pad) / scale); if (e.pointerType === "touch") return tap(e, () => at(e.clientX)); stop(); at(e.clientX); drag(e, (dx) => at(e.clientX + dx)); };
+$("scroll").addEventListener("pointermove", (e) => { if (!blade || playing || e.buttons || e.pointerType === "touch") return; rest ??= now; now = timeAt(e.clientX); show(); });
+$("scroll").addEventListener("pointerleave", () => { if (blade && rest !== null && !playing) { now = Math.min(rest, total(project)); show(); } rest = null; });
+$("ruler").onpointerdown = (e) => { rest = null; const at = (x) => goTo((x - $("lanes").getBoundingClientRect().left - pad) / scale); if (e.pointerType === "touch") return tap(e, () => at(e.clientX)); stop(); at(e.clientX); drag(e, (dx) => at(e.clientX + dx)); };
 $("scroll").onpointerdown = (e) => { const away = () => { selected = null; refresh(); }; if (phone.matches) stop(); if (e.target.classList.contains("lane") || e.target === $("lanes") || e.target === $("scroll")) { if (e.pointerType === "touch") tap(e, away); else away(); } };
 // On a phone the place of the timeline is the time. It is still sliding for a moment after the finger is gone.
 // Only a finger or a wheel sets the time; a jump by the page itself does not.
@@ -619,10 +646,12 @@ async function runExport(height, rate) {
 
 // Start
 
+const KEYS = { select: "A", blade: "B", split: "S", "cut-left": "Q", "cut-right": "W", duplicate: "D", note: "M" };
 function labels() {
   document.documentElement.lang = code();
-  for (const [id, picture, word = id] of [["add", "plus"], ["export", "export"], ["split", "split"], ["duplicate", "copy"], ["remove", "trash"], ["silence", "pauses"], ["text", "text"], ["subtitles", "subtitles"], ["undo", "undo"], ["redo", "redo"], ["note", "note", "noteHere"], ["ai", "spark"]]) name($(id), picture, t(word));
-  $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = $("zoom").title = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play"); $("fresh").textContent = t(folder ? "closeFolder" : "fresh");
+  for (const [id, picture, word = id] of [["add", "plus"], ["export", "export"], ["select", "select"], ["blade", "blade"], ["cut-left", "cutLeft", "cutLeft"], ["cut-right", "cutRight", "cutRight"], ["split", "split"], ["duplicate", "copy"], ["remove", "trash"], ["silence", "pauses"], ["text", "text"], ["subtitles", "subtitles"], ["undo", "undo"], ["redo", "redo"], ["note", "note", "noteHere"], ["ai", "spark"]]) name($(id), picture, t(word));
+  for (const [id, key] of Object.entries(KEYS)) $(id).title = `${$(id).textContent} (${key})`;
+  $("reply").placeholder = $("reply").ariaLabel = t("reply"); $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = $("zoom").title = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play"); $("fresh").textContent = t(folder ? "closeFolder" : "fresh");
   const goOn = before && !folder ? `${t("goOn")} ${before.name}` : null;
   $("folder").hidden = $("empty-folder").hidden = !canOpenFolders() || (finger.matches && phone.matches && !folder); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
   document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0); document.body.classList.toggle("handheld", finger.matches && phone.matches && !folder && !steps.length); $("done").textContent = t("panelDone"); $("tell").textContent = t("tell"); $("on-phone").textContent = t("onPhone");
@@ -652,17 +681,17 @@ async function openSample() {
 }
 
 const choose = (accept) => { $("file").accept = accept; $("file").click(); }, every = $("file").accept;
-$("panel").onclick = () => panel(true); $("done").onclick = () => panel(false); phone.onchange = () => { arrange(); refresh(); };
+$("panel").onclick = () => panel(true); $("done").onclick = () => panel(false); phone.onchange = () => { hold(false); arrange(); refresh(); };
 $("sample").onclick = openSample; $("add").onclick = $("empty-add").onclick = () => choose(every); $("subtitles").onclick = () => choose(".srt,.vtt");
 $("file").onchange = async () => { const files = [...$("file").files]; $("file").value = ""; await addFiles(files); };
-$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("tell").onclick = () => ai.told(); $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
+$("play").onclick = () => (playing ? stop() : play()); $("split").onclick = splitHere; $("select").onclick = () => hold(false); $("blade").onclick = () => hold(!blade); $("cut-left").onclick = () => away("left"); $("cut-right").onclick = () => away("right"); $("remove").onclick = removeSelected; $("duplicate").onclick = copySelected; $("text").onclick = addText; $("silence").onclick = silenceDialog; $("note").onclick = noteHere; $("record").onclick = record; $("fresh").onclick = newDialog; $("ai").onclick = aiDialog; $("tell").onclick = () => { ai.told($("reply").value.trim()); $("reply").value = ""; }; $("reply").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $("tell").click(); } }; $("folder").onclick = $("empty-folder").onclick = chooseFolder; $("export").onclick = exportDialog;
 $("undo").onclick = () => travel(past, future); $("redo").onclick = () => travel(future, past); $("language").onclick = () => { switchLanguage(); refresh(); drawFiles(); };
 $("zoom").oninput = (e) => { zoom = Number(e.target.value); drawTimeline(); $("scroll").scrollLeft = pad + now * scale - $("scroll").clientWidth / 2; };
 $("scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); $("zoom").value = zoom = Math.min(100, Math.max(0, zoom - e.deltaY / 6)); $("zoom").oninput({ target: $("zoom") }); }, { passive: false });
 addEventListener("keydown", (e) => {
   if (e.target.matches("input:not([type=range]), textarea, select") || $("dialog").open) return;
-  const command = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), press = { " ": () => (playing ? stop() : play()), s: splitHere, d: copySelected, delete: removeSelected, backspace: removeSelected, arrowleft: () => goTo(now - (e.shiftKey ? 1 : 1 / 30)), arrowright: () => goTo(now + (e.shiftKey ? 1 : 1 / 30)), home: () => goTo(0), end: () => goTo(total(project)) };
-  if (command && key === "z") { e.preventDefault(); travel(...(e.shiftKey ? [future, past] : [past, future])); } else if (!command && press[key] && !(key === " " && e.target.matches("button"))) { e.preventDefault(); if (total(project)) press[key](); }
+  const command = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), press = { " ": () => (playing ? stop() : play()), s: splitHere, b: () => hold(true), a: () => hold(false), escape: () => { if (blade) hold(false); else { selected = null; refresh(); } }, q: () => away("left"), w: () => away("right"), m: noteHere, arrowup: () => nextCut(-1), arrowdown: () => nextCut(1), "+": () => magnify(8), "=": () => magnify(8), "-": () => magnify(-8), z: () => magnify(0), d: copySelected, delete: removeSelected, backspace: removeSelected, arrowleft: () => goTo(now - (e.shiftKey ? 1 : 1 / 30)), arrowright: () => goTo(now + (e.shiftKey ? 1 : 1 / 30)), home: () => goTo(0), end: () => goTo(total(project)) };
+  if (command && key === "z") { e.preventDefault(); travel(...(e.shiftKey ? [future, past] : [past, future])); } else if (command && key === "b") { e.preventDefault(); if (total(project)) splitHere(); } else if (!command && press[key] && !(key === " " && e.target.matches("button"))) { e.preventDefault(); if (total(project)) press[key](); }
 });
 for (const name of ["dragenter", "dragover"]) addEventListener(name, (e) => { e.preventDefault(); document.body.classList.add("over"); });
 for (const name of ["dragleave", "drop"]) addEventListener(name, (e) => { e.preventDefault(); if (name === "drop" || !e.relatedTarget) document.body.classList.remove("over"); });
@@ -674,9 +703,9 @@ addEventListener("drop", async (e) => {
 addEventListener("beforeunload", (e) => { const text = JSON.stringify(project); if (total(project) && text !== kept && text !== exported) { keep(); e.preventDefault(); } });
 setInterval(keep, KEEP_EVERY);
 new ResizeObserver(() => { if ($("scroll").clientWidth) drawTimeline(); }).observe($("scroll"));
-arrange(); refresh();
+hold(false); arrange(); refresh();
 const ai = offerTools({
-  project: () => project, media, find, play, stop, goTo, now: () => now, exportFile: runExport,
+  project: () => project, selected: () => selected, media, find, play, stop, goTo, now: () => now, exportFile: runExport,
   // A step that `worked` says no to, or that fails, leaves no trace in the history.
   change(action, worked = () => true) { change(() => { try { action(project); } catch (error) { project = JSON.parse(past.pop()); throw error; } if (!worked()) past.pop(); }); drawButtons(); },
   select(id) { selected = id; refresh(); },

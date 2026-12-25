@@ -1,5 +1,7 @@
 // Line icons on a grid of 24. Drawn here, so that the file needs nothing from elsewhere.
 const PATHS = {
+  select: '<path d="M6 3.5l12.500 9-5.700 1-3 5.500z"/>', blade: '<path d="M7 3.500h10v10l-10 5zM7 9.500h10M12 6.500v0"/>',
+  cutLeft: '<path d="M12 3v18M15.500 7H20v10h-4.500"/><path d="M8.500 7H4v10h4.500" stroke-dasharray="1.500 3"/>', cutRight: '<path d="M12 3v18M8.500 7H4v10h4.500"/><path d="M15.500 7H20v10h-4.500" stroke-dasharray="1.500 3"/>',
   play: '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke-linejoin="round"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="3.4"/>',
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', folder: '<path d="M3.5 18.5v-12h6l2 2.5h9v9.5z"/>', export: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4.5 15v4.5h15V15"/>',

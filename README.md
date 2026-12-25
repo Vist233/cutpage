@@ -33,9 +33,13 @@ It also works without the internet (only the speech recogniser has to be downloa
 - cut out slips and repeats, write subtitles from speech, lower the music while you speak, move in on a detail, hide a face or an address, melt one clip into the next;
 - check its own work: black pictures, cuts in the middle of a sound, texts nobody can read in time, sound that is too loud.
 
+**You talk in the page.** When the AI has finished or is unsure, it says so beside the video and waits. Answer in a sentence and press Enter; choose a clip first, and it knows what "this" is. A page cannot start a program, so the AI has to be waiting: `HOW.md` tells it to.
+
+**Several AIs at once** can work on one edit, each with its own name, colour and pointer. (Tested with programs that play the AIs, not yet with a real team.)
+
 **Then you judge.** *What the AI did* lists every step with its picture. Click one to go there, take it back, or say *Looks good*. On the timeline, orange is the AI's work and black is what you fixed.
 
-How it works: the edit is `cutpage.json` in your folder. The AI writes its steps into `cutpage-ai/do.json` and reads the answer from `cutpage-ai/done.json`; `cutpage-ai/HOW.md` explains all 27 tools to it. Keep the tab open, it may be in the background.
+How it works: the edit is `cutpage.json` in your folder. The AI writes its steps into `cutpage-ai/do.json` and reads the answer from `cutpage-ai/done.json`; `cutpage-ai/HOW.md` explains all 28 tools to it. Keep the tab open, it may be in the background.
 
 An AI that controls your browser can edit without a folder, too: `cutpage.help()` explains everything, `await cutpage.run("cut_out", { ranges: [[2, 4]] })` does a step, and a pointer shows where it works. The same tools are offered through
 [WebMCP](https://github.com/webmachinelearning/webmcp) where the browser has it; that standard is still changing.
@@ -57,7 +61,7 @@ The AI was Claude Opus 5.6 in Claude Code. Other AIs may do better or worse. The
 
 ## What it does, with or without an AI
 
-- **Cut, trim, reorder, join** clips on a timeline, with pictures and sound waves. Undo everything.
+- **Cut, trim, reorder, join** clips on a timeline, with pictures and sound waves. Take the blade (B): the picture follows the mouse, and each click cuts there. Q and W delete everything in the clip left or right of the playhead. Undo everything.
 - **Cut silences.** One click finds the pauses in a talk or screen recording and removes them. You choose how quiet and how long.
 - **Text and subtitles.** Drag text where you want it. Open and save `.srt` and `.vtt`.
 - **Picture on top.** Lay a video, photo or logo over the others, drag it into place, resize it.
@@ -71,10 +75,15 @@ The AI was Claude Opus 5.6 in Claude Code. Other AIs may do better or worse. The
 
 | Key | Does | Key | Does |
 |---|---|---|---|
+| B | blade: click to cut | A | back to the ordinary mouse |
+| Q | delete left of the playhead | W | delete right of the playhead |
+| S or Ctrl/⌘ B | split at the playhead | Delete | delete the selected piece |
 | Space | play, pause | ← → | one frame (with Shift: one second) |
-| S | split at the playhead | Ctrl/⌘ Z | undo (with Shift: redo) |
-| D | copy the selected piece | Ctrl/⌘ wheel | zoom the timeline |
-| Delete | delete the selected piece | | |
+| ↑ ↓ | to the cut before or after | M | leave a note at this moment |
+| + − Z | zoom in, out, show all | Ctrl/⌘ wheel | zoom the timeline |
+| D | copy the selected piece | Ctrl/⌘ Z | undo (with Shift: redo) |
+
+Pieces you pull stop at the playhead and at other cuts; hold Alt to pass them.
 
 ## Good to know
 

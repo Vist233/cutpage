@@ -93,3 +93,7 @@ dialog { border: 0; border-radius: 18px; background: var(--paper); color: var(--
 }
 #steps li.part button:first-child { min-height: 0; padding: 4px 8px 4px 11px; font-size: 13px; } #steps li.part time { font: 11px var(--mono); color: var(--soft); } #steps li.part span { font-weight: 400; }
 #tell { display: none; } .awaited #hand { display: block; } .awaited #ai { display: none; } .awaited #tell { display: flex; width: 100%; padding: 11px; font-size: 15px; font-weight: 650; background: var(--ai); border-color: var(--ai); color: #260802; }
+#tools :is(#select, #blade)[aria-pressed=true] { background: var(--ink); color: #fff; } .blade #scroll, .blade :is(.item, .item::before, .item::after) { cursor: crosshair; } .blade .item:hover::before, .blade .item:hover::after { background: none; } .blade #head { background: var(--ai); } .blade #head::before { background: var(--ai); }
+#said, #reply { display: none; } .awaited :is(#said:not(:empty), #reply) { display: block; } #said { margin: 0 0 10px; white-space: pre-wrap; overflow: auto; max-height: 150px; font-size: 14px; } #reply { width: 100%; margin-bottom: 10px; font-size: 14px; }
+@media (max-width: 1400px) and (min-width: 901px) { #tools :is(#subtitles, #record) > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (max-width: 900px), (max-height: 500px) and (pointer: coarse) { #bench :is(#select, #blade, #cut-left, #cut-right) { display: none; } .picked #bench :is(#cut-left, #cut-right) { display: flex; } }

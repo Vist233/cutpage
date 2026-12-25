@@ -77,6 +77,33 @@ export function splitFree(project, track, id, time) {
   project[track].push(Object.assign(right, { at: time }));
   return right.id;
 }
+// Cuts one item of any track at a time of the timeline. Returns the id of the right part, or null when that is too close to an edge.
+export function cutItem(project, track, id, time) {
+  if (track === "clips") return split(project, time);
+  if (track !== "texts") return splitFree(project, track, id, time);
+  const text = project.texts.find((x) => x.id === id), left = text ? time - text.at : 0;
+  if (left < SHORTEST || text.length - left < SHORTEST) return null;
+  const right = { ...text, id: newId(), at: time, length: text.length - left };
+  text.length = left; project.texts.push(right);
+  return right.id;
+}
+// Takes away what lies left or right of a time: of the item `free` ({ track, item }) when the time is inside it, otherwise of the clip there, and the gap closes.
+// Returns the time where the playhead belongs then, or null when nothing was changed.
+export function cutAway(project, side, time, free, durationOf) {
+  const inside = (at, length) => time - at >= SHORTEST && at + length - time >= SHORTEST;
+  if (free) {
+    const { track, item } = free, length = track === "texts" ? item.length : lengthOf(item), by = side === "left" ? time - item.at : time - item.at - length;
+    if (inside(item.at, length)) {
+      if (track === "texts") item.length = side === "left" ? length - by : length + by; else trim(item, side === "left" ? "start" : "end", by, durationOf(item));
+      if (side === "left") item.at = time;
+      return time;
+    }
+  }
+  const place = layout(project.clips).find((p) => inside(p.at, p.length));
+  if (!place) return null;
+  cutRanges(project, [side === "left" ? [place.at, time] : [time, place.at + place.length]]);
+  return side === "left" ? place.at : time;
+}
 // Removes stretches [from, to] of the timeline from the clips and closes the gaps. Returns the seconds that are gone.
 export function cutRanges(project, ranges) {
   const before = project.clips.reduce((sum, c) => sum + lengthOf(c), 0), joined = [];
