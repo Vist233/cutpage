@@ -26,7 +26,13 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
       - if: matrix.browser == 'chrome'
-        run: sudo apt-get install -y xvfb openbox xdotool && npm run test:folder
+        run: sudo apt-get install -y xvfb openbox xdotool scrot && npm run test:folder
+      - if: always() && matrix.browser == 'chrome'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lost-questions
+          path: lost
+          if-no-files-found: ignore
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test

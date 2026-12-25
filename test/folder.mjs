@@ -2,7 +2,7 @@
 // Needs Linux with a (virtual) screen, a window manager and xdotool: xvfb-run -a sh -c 'openbox & node --test test/folder.mjs'
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, copyFileSync, readdirSync, renameSync, appendFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, copyFileSync, readdirSync, renameSync, appendFileSync, mkdirSync } from "node:fs";
 import { execFileSync, execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,11 +21,24 @@ before(async () => {
 after(async () => { await browser?.close(); for (const place of [source, ...places]) rmSync(place, { recursive: true, force: true }); });
 
 function newFolder(...names) { const place = mkdtempSync(join(tmpdir(), "my video-")); for (const n of names) copyFileSync(join(source, n), join(place, n)); places.push(place); return place; }
-// Chrome's own question stands outside the page: it is answered with keys. When it is lost on a busy computer, the caller may offer the folder again.
+// Chrome's own question stands outside the page. It ignores an answer that comes less than about half a second after the last click or key, and it starts on "Cancel":
+// so one click on its right button, seldom; the second round tries the keys. When the question is lost, the caller may offer the folder again.
 async function allow(page, again) {
-  const taken = () => page.locator("#folder").isDisabled();
-  for (let round = 0; round < 3; round++) { if (round && again) await again(); for (let i = 0; i < 6; i++) { await wait(700); if (await taken()) return; execFileSync("xdotool", ["key", "--delay", "150", "Tab", "Return"]); } await wait(2000); if (await taken()) return; }
+  const taken = () => page.locator("#folder").isDisabled(), key = (...a) => execFileSync("xdotool", a, { encoding: "utf8" }).trim();
+  const click = () => { const front = key("getactivewindow"), width = Number(/WIDTH=(\d+)/.exec(key("getwindowgeometry", "--shell", front))[1]); key("mousemove", "--window", front, String(Math.round(width / 2) + 190), "186", "click", "1"); };
+  for (let round = 0; round < 3; round++) {
+    if (round) { lost(); await page.bringToFront(); if (again) await again(); }
+    for (let i = 0; i < 4; i++) { await wait(1500); if (await taken()) return; if (round === 1) key("key", "--delay", "150", "Tab", "Return"); else click(); }
+    await wait(2000); if (await taken()) return;
+  }
   assert.fail("the browser never gave the folder");
+}
+// What stood on the screen when the question was lost: a picture and the names of the windows, for the log of the check.
+function lost() {
+  const run = (...a) => { try { return execFileSync(a[0], a.slice(1), { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); } catch (e) { return `(${String(e.stderr || e.message).trim()})`; } };
+  mkdirSync("lost", { recursive: true }); run("scrot", `lost/${Date.now()}.png`); const front = run("xdotool", "getactivewindow");
+  console.log("question lost; in front:", front, run("xdotool", "getwindowname", front), "| all:", run("xdotool", "search", "--onlyvisible", "--name", ".").split("\n").map((w) => `${w} ${run("xdotool", "getwindowname", w)}`).join(", "));
+  if (/^\d+$/.test(front)) run("xdotool", "windowactivate", front);
 }
 async function visit(t) {
   const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 780 }, acceptDownloads: true }), page = await context.newPage(), errors = []; t.after(() => context.close());
