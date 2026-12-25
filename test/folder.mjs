@@ -21,14 +21,19 @@ before(async () => {
 after(async () => { await browser?.close(); for (const place of [source, ...places]) rmSync(place, { recursive: true, force: true }); });
 
 function newFolder(...names) { const place = mkdtempSync(join(tmpdir(), "my video-")); for (const n of names) copyFileSync(join(source, n), join(place, n)); places.push(place); return place; }
-async function allow(page) { for (let i = 0; i < 6; i++) { await wait(700); if (await page.locator("#folder").isDisabled()) return; execFileSync("xdotool", ["key", "--delay", "150", "Tab", "Return"]); } await page.waitForFunction(() => document.querySelector("#folder").disabled, null, { timeout: 10_000 }); }
+// Chrome's own question stands outside the page: it is answered with keys. When it is lost on a busy computer, the caller may offer the folder again.
+async function allow(page, again) {
+  const taken = () => page.locator("#folder").isDisabled();
+  for (let round = 0; round < 3; round++) { if (round && again) await again(); for (let i = 0; i < 6; i++) { await wait(700); if (await taken()) return; execFileSync("xdotool", ["key", "--delay", "150", "Tab", "Return"]); } await wait(2000); if (await taken()) return; }
+  assert.fail("the browser never gave the folder");
+}
 async function visit(t) {
   const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 780 }, acceptDownloads: true }), page = await context.newPage(), errors = []; t.after(() => context.close());
   page.on("pageerror", (e) => errors.push(String(e))); page.on("console", (m) => { if (["warning", "error"].includes(m.type()) && !m.text().includes("willReadFrequently")) errors.push(m.text()); });
   await page.goto(pathToFileURL("cutpage.html").href); return { page, errors, context };
 }
 async function drop(page, place) { const cdp = await page.context().newCDPSession(page), data = { items: [], files: [place], dragOperationsMask: 1 }; for (const type of ["dragEnter", "dragOver", "drop"]) await cdp.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data }); }
-async function open(t, place) { const v = await visit(t); await drop(v.page, place); await allow(v.page); await v.page.evaluate(() => cutpage.watch(false)); await until(() => existsSync(join(place, "cutpage.json"))); return { ...v, place, ...hands(place) }; }
+async function open(t, place) { const v = await visit(t); await drop(v.page, place); await allow(v.page, async () => { await v.page.keyboard.press("Escape"); await drop(v.page, place); }); await v.page.evaluate(() => cutpage.watch(false)); await until(() => existsSync(join(place, "cutpage.json"))); return { ...v, place, ...hands(place) }; }
 async function until(what, ms = 8000) { const end = Date.now() + ms; let last; while (Date.now() < end) { try { if (last = await what()) return last; } catch (e) { last = e; } await wait(50); } assert.fail(`it did not happen: ${what} ${last}`); }
 // What an agent can do with files alone.
 function hands(place) {
