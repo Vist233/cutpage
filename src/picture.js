@@ -26,6 +26,7 @@ export function overlayBox(item, picture, w, h) {
 }
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+const FONTS = { sans: FONT, serif: '"Songti SC", "Noto Serif CJK SC", Georgia, "Times New Roman", serif', mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace' };
 function wrap(context, text, width) {
   return text.split("\n").flatMap((line) => {
     const out = [];
@@ -38,8 +39,9 @@ function wrap(context, text, width) {
 }
 // Returns the box of the text, so that it can be grabbed in the preview.
 export function drawText(context, item, w, h) {
-  const size = item.size * Math.min(w, h), step = size * 1.28;
-  context.font = `700 ${size}px ${FONT}`; context.textAlign = "center"; context.textBaseline = "middle"; context.lineJoin = "round";
+  const size = item.size * Math.min(w, h), step = size * 1.28, family = FONTS[item.font] || FONT, weight = item.weight || 700;
+  context.font = `${weight} ${size}px ${family}`; context.textAlign = "center"; context.textBaseline = "middle"; context.lineJoin = "round";
+  if ("letterSpacing" in context) context.letterSpacing = item.spacing ? `${item.spacing}em` : "0px";
   const lines = wrap(context, item.text, w * 0.9), wide = Math.max(...lines.map((l) => context.measureText(l).width)), x = item.x * w, top = item.y * h - (step * lines.length) / 2;
   if (item.style === "box") { context.fillStyle = "#000b"; context.beginPath(); context.roundRect(x - wide / 2 - size * 0.4, top - size * 0.12, wide + size * 0.8, step * lines.length + size * 0.24, size * 0.25); context.fill(); }
   lines.forEach((line, i) => {
@@ -47,6 +49,7 @@ export function drawText(context, item, w, h) {
     if (item.style === "outline") { context.strokeStyle = "#000"; context.lineWidth = size * 0.17; context.strokeText(line, x, y); }
     context.fillStyle = item.color; context.fillText(line, x, y);
   });
+  if ("letterSpacing" in context) context.letterSpacing = "0px";
   return { x: x - wide / 2, y: top, w: wide, h: step * lines.length };
 }
 export const textsAt = (project, time) => project.texts.filter((x) => time >= x.at && time < x.at + x.length && x.text.trim());

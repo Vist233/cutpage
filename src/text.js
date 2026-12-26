@@ -1,7 +1,7 @@
 // What a step of an AI is called in the list for the person.
 const STEPS = {
   file: ["Changed the edit file", "改了剪辑文件"], add: ["Added", "加入"], change: ["Changed", "调整"], cut_out: ["Cut out", "剪掉一段"], cut_silences: ["Cut the pauses", "删掉停顿"], split: ["Split", "分割"], move: ["New order", "调整顺序"], copy: ["Copied", "复制"], lay_on_top: ["Laid on top", "叠到上层"], remove: ["Removed", "删除"],
-  add_text: ["Text", "加文字"], add_subtitles: ["Subtitles", "加字幕"], subtitles_from_speech: ["Subtitles from speech", "按说话内容加字幕"], lower_music_under_speech: ["Music softer under speech", "说话时音乐变小"], show_closer: ["Moved in closer", "推近画面"], set_shape: ["Shape", "画面比例"], note_done: ["Did what your note asks", "按你的留言改好了"], undo: ["Went back", "撤销或重做"],
+  add_text: ["Text", "加文字"], add_subtitles: ["Subtitles", "加字幕"], subtitles_from_speech: ["Subtitles from speech", "按说话内容加字幕"], lower_music_under_speech: ["Music softer under speech", "说话时音乐变小"], show_closer: ["Moved in closer", "推近画面"], set_shape: ["Shape", "画面比例"], load_edit: ["Loaded edit", "载入剪辑"], note_done: ["Did what your note asks", "按你的留言改好了"], undo: ["Went back", "撤销或重做"],
   wait_for_person: ["Waits for you", "等你发话"], get_project: ["Read the edit", "看剪辑"], look: ["Looked", "看画面"], listen: ["Listened", "听声音"], transcribe: ["Read what is said", "听写"], find_scenes: ["Looked for scenes", "找镜头"], find_beats: ["Looked for the beat", "找节拍"], check: ["Checked", "检查"], go_to: ["Went there", "跳转"], play: ["Played", "播放"], export: ["Exported", "导出"],
 };
 const KINDS = { speed: ["Speed", "变速"], framed: ["Framing", "构图"], loudness: ["Loudness", "音量"], length: ["Length", "长短"], colours: ["Colours", "颜色"], words: ["Words", "改字"], place: ["Moved", "移动"], faded: ["Fades", "淡入淡出"], hidden: ["Hidden area", "遮挡"] };
@@ -36,7 +36,7 @@ const words = {
   aiOpenFolder: ["Use a folder instead", "改用文件夹"], aiFolderText: ["Start your AI, such as Claude Code or Codex, in this folder and give it this:", "在这个文件夹里启动 Claude Code、Codex 等 AI，把这段话发给它："], aiFolderNote: ["Keep this tab open. What it looks at goes to its maker.", "别关这个标签页。它看到的内容会发给它的服务商。"],
   exportTitle: ["Export video", "导出视频"], quality: ["Size", "分辨率"], rate: ["Frames per second", "帧率"], start: ["Export", "导出"], cancel: ["Cancel", "取消"], close: ["Close", "关闭"], working: ["Keep this tab open.", "请不要关闭这个标签页。"], done: ["Saved to your downloads.", "已保存到下载目录。"], doneFile: ["Saved.", "已保存。"], left: ["left", "剩余"], again: ["Download again", "重新下载"], noAudioCodec: ["The sound is Opus; some phones and editors cannot play it.", "声音是 Opus 格式，部分手机和剪辑软件不能播放。"],
   badFormat: ["cannot be opened: unknown format", "打不开：不认识的格式"], badCodec: ["cannot be opened: no decoder for", "打不开：浏览器不能解码"], silentCodec: ["has no sound here: no decoder for", "没有声音：浏览器不能解码"], noWebCodecs: ["This browser cannot edit video. Use a current Chrome, Edge, Firefox or Safari.", "这个浏览器不能剪视频，请用新版 Chrome、Edge、Firefox 或 Safari。"], noEncoder: ["This browser cannot write this size. Try a smaller one.", "这个浏览器导不出这个分辨率，请选小一点。"], failed: ["Export failed", "导出失败"], noSubtitles: ["contains no subtitles", "里面没有字幕"], openSubtitles: ["Open .srt or .vtt", "打开 .srt 或 .vtt"],
-  themePaper: ["Studio light", "画室浅灰"], themeWarm: ["Warm editorial", "极简米白"], themeDark: ["Dark mode", "暗夜模式"], themeLight: ["Back to light", "切回浅色"],
+  themeDark: ["Dark mode", "暗夜模式"], themeLight: ["Light mode", "浅色模式"],
 };
 let language = localStorage.cutpageLanguage || (navigator.language.startsWith("zh") ? "zh" : "en");
 export const t = (key) => words[key][language === "zh" ? 1 : 0];

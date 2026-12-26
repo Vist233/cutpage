@@ -73,7 +73,7 @@ The AI was Claude Opus 5.6 in Claude Code. Other AIs may do better or worse. The
 - **16:9, 9:16, 1:1, 4:5** with one click. Fill the frame, or show the whole picture on a soft background.
 - **It keeps your work.** Close the tab, open the file again, and go on.
 - **Export** MP4 in 720p to 4K, at 24 to 60 frames a second. Encoding is done by your own browser, with the graphics card when it can. Or save one picture as PNG.
-- **Three themes** (studio light, warm editorial, dark mode; switching back from dark returns to your chosen light theme), plus English and Chinese.
+- **Light and dark mode** with one click, plus English and Chinese.
 
 | Key | Does | Key | Does |
 |---|---|---|---|

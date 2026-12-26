@@ -4,7 +4,7 @@ import { LEVEL_RATE } from "./media.js";
 import { takePictures, soundPieces, mix } from "./export.js";
 import { drawText } from "./picture.js";
 
-const MOST_PICTURES = 90, SMALL = 90, DARK = 6, BLOCK = 20, RATE = 48000, READABLE = 21, READABLE_CJK = 11; // letters a second
+const MOST_PICTURES = 90, SMALL = 90, DARK = 6, BLOCK = 20, RATE = 48000, READABLE = 21, READABLE_CJK = 11, FAST_CJK = 6; // letters a second
 const round = (v) => Math.round(v * 100) / 100, decibel = (v) => Math.round(20 * Math.log10(Math.max(v, 1e-5)) * 10) / 10;
 const CJK = /[⺀-鿿가-힯]/g;
 
@@ -24,8 +24,9 @@ export function hardCuts(project, media) {
 export function textFaults(project, box) {
   const out = [], length = total(project), texts = [...project.texts].sort((a, b) => a.at - b.at);
   for (const [i, x] of texts.entries()) {
-    const cjk = (x.text.match(CJK) || []).length, rest = x.text.replace(CJK, "").replace(/\s/g, "").length, needs = cjk / READABLE_CJK + rest / READABLE, { w, h, W, H, left, top } = box(x), say = (what) => out.push({ id: x.id, at: round(x.at), what });
+    const cjk = (x.text.match(CJK) || []).length, rest = x.text.replace(CJK, "").replace(/\s/g, "").length, needs = cjk / READABLE_CJK + rest / READABLE, comfy = cjk / FAST_CJK + rest / READABLE, { w, h, W, H, left, top } = box(x), say = (what) => out.push({ id: x.id, at: round(x.at), what });
     if (needs > x.length) say(`too fast to read; it needs about ${needs.toFixed(1)} s and has ${x.length.toFixed(1)} s`);
+    else if (cjk > 0 && comfy > x.length) say(`fast to read; comfortable reading needs about ${comfy.toFixed(1)} s and it has ${x.length.toFixed(1)} s`);
     if (left < 0 || top < 0 || left + w > W || top + h > H) say("partly outside the picture");
     if (x.at + x.length > length + 0.1) say("goes on after the end of the video");
     for (const other of texts.slice(i + 1)) { if (other.at >= x.at + x.length - 0.02) break; const b = box(other); if (left < b.left + b.w && b.left < left + w && top < b.top + b.h && b.top < top + h) say(`on top of the text ${other.id}`); }
@@ -44,19 +45,27 @@ async function darkTimes(project, media) {
 async function soundFacts(project, media) {
   const pieces = soundPieces(project, media), length = total(project);
   if (!pieces.length) return { sound: "none" };
-  let peak = 0, sum = 0, count = 0, silentFrom = null; const quiet = [];
+  const activeAt = (time) => [...new Set(pieces.filter((p) => p.volume && p.at < time + 0.1 && p.at + (p.end - p.start) / (p.speed || 1) > time).map((p) => p.id))];
+  let peak = 0, sum = 0, count = 0, silentFrom = null; const quiet = [], windows = [];
   for (let from = 0; from < length; from += BLOCK) {
     const until = Math.min(length, from + BLOCK), sound = await mix(pieces, from, until, RATE), data = sound.getChannelData(0), other = sound.getChannelData(1);
     for (let i = 0; i < data.length; i += RATE / 10) {
-      let part = 0; const end = Math.min(data.length, i + RATE / 10);
-      for (let k = i; k < end; k++) { peak = Math.max(peak, Math.abs(data[k]), Math.abs(other[k])); part += (data[k] ** 2 + other[k] ** 2) / 2; }
+      let part = 0, winPeak = 0; const end = Math.min(data.length, i + RATE / 10);
+      for (let k = i; k < end; k++) { const amp = Math.max(Math.abs(data[k]), Math.abs(other[k])); winPeak = Math.max(winPeak, amp); peak = Math.max(peak, amp); part += (data[k] ** 2 + other[k] ** 2) / 2; }
       sum += part; count += end - i;
       const time = from + i / RATE, still = Math.sqrt(part / (end - i)) < 0.0005;
+      if (winPeak > 0.001) windows.push({ at: round(time), peak: winPeak });
       if (still) silentFrom ??= time; else if (silentFrom !== null) { if (time - silentFrom >= 2) quiet.push([round(silentFrom), round(time)]); silentFrom = null; }
     }
   }
   if (silentFrom !== null && length - silentFrom >= 2) quiet.push([round(silentFrom), round(length)]);
-  return { peakDecibels: decibel(peak), averageDecibels: decibel(Math.sqrt(sum / count)), ...(peak > 1 ? { tooLoud: "The sound is distorted: turn something down." } : {}), silentForTwoSecondsOrMore: quiet };
+  const loudest = [];
+  for (const w of windows.sort((a, b) => b.peak - a.peak)) {
+    if (loudest.length >= 3) break;
+    if (loudest.some((x) => Math.abs(x.at - w.at) < 1)) continue;
+    loudest.push({ at: w.at, decibels: decibel(w.peak), items: activeAt(w.at) });
+  }
+  return { peakDecibels: decibel(peak), averageDecibels: decibel(Math.sqrt(sum / count)), ...(loudest.length ? { loudest } : {}), ...(peak > 1 ? { tooLoud: "The sound is distorted: turn something down." } : {}), silentForTwoSecondsOrMore: quiet };
 }
 export async function check(edit, media) {
   const project = structuredClone(edit); // others may go on editing meanwhile

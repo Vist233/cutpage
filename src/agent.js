@@ -7,6 +7,7 @@ import { picturesOfFile, scenesOf } from "./media.js";
 import { soundOf, SIZES } from "./words.js";
 import { findBeats, sentences, subtitleLines, wordsOnTimeline, dips } from "./senses.js";
 import { FIELDS, SOURCE, WORDS, number, word, list, id, seconds, problem } from "./fields.js";
+import { readEdit } from "./edit-file.js";
 import { check } from "./check.js";
 import { t, code, stepName } from "./text.js";
 
@@ -16,13 +17,13 @@ const round = (n) => Math.round(n * 1000) / 1000;
 export function offerTools(editor) {
   const $ = (name) => document.getElementById(name), item = (key) => document.querySelector(`.item[data-id="${CSS.escape(key)}"]`);
   const found = (key) => { const at = editor.find(key); if (!at) throw new Error(`There is no item with the id "${key}". Ask get_project for the ids.`); return at; };
-  const fileOf = (key) => { const m = editor.media.get(key) || [...editor.media.values()].find((x) => x.name === key); if (!m) throw new Error(`There is no file "${key}". Files: ${[...editor.media.values()].map((x) => x.name).join(", ") || "none yet; the person has to add some"}`); return m; };
+  const fileOf = (key) => { const all = [...editor.media.values()], m = editor.media.get(key) || all.findLast((x) => x.name === key); if (!m) throw new Error(`There is no file "${key}". Files: ${all.map((x) => x.name).join(", ") || "none yet; the person has to add some"}`); return m; };
   const fresh = () => { if (!total(editor.project())) throw new Error("The timeline is empty."); };
 
   // The parts of an item that differ from the standard, in the words the tools use.
   function describe(track, x, at) {
     const out = { id: x.id, ...(track === "texts" ? {} : { file: editor.media.get(x.media)?.name }), at: round(at), length: round(track === "texts" ? x.length : lengthOf(x)) };
-    for (const key of Object.keys(FIELDS[track])) { const value = x[key === "textColor" ? "color" : key]; if (key in out || value === undefined || value === LOOK[key] || (["speed", "volume"].includes(key) && value === 1) || value === "contain") continue; out[key] = typeof value === "number" ? round(value) : key === "curve" && value.length > 8 ? `${value.length} points` : value; if (key in out && typeof value === "object" && !Object.keys(value).length) delete out[key]; }
+    for (const key of Object.keys(FIELDS[track])) { const value = x[key === "textColor" ? "color" : key]; if (key in out || value === undefined || (track !== "texts" && value === LOOK[key]) || (key === "speed" && value === 1) || (key === "volume" && value === 1 && track !== "music") || value === "contain") continue; out[key] = typeof value === "number" ? round(value) : value; if (key in out && typeof value === "object" && !Object.keys(value).length) delete out[key]; }
     for (const key of ["keep", "between", "silent", "note"]) if (x[key]) out[key] = x[key];
     return out;
   }
@@ -35,10 +36,29 @@ export function offerTools(editor) {
     };
   }
   const after = (more = {}) => ({ ...more, length: round(total(editor.project())) });
+  function checkTrackFile(track, m) { if ((track === "music") !== (m.kind === "audio") && !(track === "music" && m.audio)) throw new Error(`${m.name} is ${m.kind}; it cannot go to ${track}.`); }
   function put(track, x, values) {
-    const { textColor, ...rest } = values, next = { ...x, ...rest, ...(textColor ? { color: textColor } : {}) };
-    if (track !== "texts") { const longest = editor.media.get(x.media).duration; next.end = Math.min(next.end, longest); if (next.end - next.start < 0.05) throw new Error(`end must be later than start; the file is ${round(longest)} seconds long`); }
+    const { textColor, file, ...rest } = values, next = { ...x, ...rest, ...(textColor ? { color: textColor } : {}) };
+    if (file !== undefined) { if (track === "texts") throw new Error("A text has no file."); const m = fileOf(file); checkTrackFile(track, m); next.media = m.id; }
+    if (track !== "texts") { const longest = editor.media.get(next.media).duration; next.end = Math.min(next.end, longest); if (next.end - next.start < 0.05) throw new Error(`end must be later than start; the file is ${round(longest)} seconds long`); }
     Object.assign(x, next);
+  }
+  function normalizeForLoad(raw) {
+    if (typeof raw !== "object" || !raw || Array.isArray(raw)) throw new Error("The edit must be one JSON object.");
+    const durations = new Map(), out = { ratio: raw.ratio ?? "16:9", wish: raw.wish ?? "", notes: raw.notes ?? [] };
+    for (const track of ["clips", "overlays", "texts", "music"]) {
+      if (raw[track] === undefined) continue;
+      if (!Array.isArray(raw[track])) throw new Error(`${track} must be a list`);
+      out[track] = raw[track].map((entry) => {
+        if (typeof entry !== "object" || !entry || Array.isArray(entry)) return entry;
+        const copy = { ...entry };
+        if (track === "texts") { if (copy.textColor !== undefined) { copy.color = copy.textColor; delete copy.textColor; } return copy; }
+        delete copy.length; if (track === "clips") delete copy.at;
+        if (typeof copy.file === "string") { const m = fileOf(copy.file); checkTrackFile(track, m); copy.file = m.id; durations.set(m.id, m.duration); }
+        return copy;
+      });
+    }
+    return readEdit(JSON.stringify(out), durations).project;
   }
 
   // Agents that wait for the person. One that asks again within a minute misses nothing that was said in between.
@@ -59,13 +79,16 @@ export function offerTools(editor) {
   const TOOLS = [
     { name: "get_project", read: true, description: "The whole edit: files, clips in order, pictures on top, texts, music, with ids and times in seconds. Call it first and after steps that change ids.", run: state },
     { name: "look", read: true, heavy: true, description: "Shows how the edited video looks, or with file a file as it is, before it is used. Returns one JPEG (data URL) with a picture for each time; a single time gives a large picture. Give times, or from, to and count. With show: true the sheet is shown in the page for ten seconds instead, for a screenshot.",
-      input: { file: word("id or name of a file, to see it itself; times are then seconds of the file"), times: list("seconds", number("second"), 30), from: seconds("begin"), to: seconds("end"), count: number("how many pictures, spread evenly", [1, 30]), show: { type: "boolean", description: "show it in the page" } }, aim: () => $("preview"),
-      async run({ file, times, from = 0, to, count = 9, show }) {
+      input: { file: word("id or name of a file, to see it itself; times are then seconds of the file"), times: list("seconds", number("second"), 30), from: seconds("begin"), to: seconds("end"), count: number("how many pictures, spread evenly", [1, 30]), height: number("height of each picture in pixels", [120, 1080]), show: { type: "boolean", description: "show it in the page" } }, aim: () => $("preview"),
+      async run({ file, times, from = 0, to, count = 9, height, show }) {
         if (show && agents.size > 1) throw new Error("Several agents work here, so the sheet cannot be shown in the page. Take the image in the answer.");
+        if (times && !times.length) throw new Error("times must not be empty.");
         const m = file && fileOf(file), most = m ? (m.kind === "image" ? 0 : m.duration) : total(editor.project());
         if (!m) fresh(); else if (m.kind === "audio") throw new Error(`${m.name} has no picture.`);
+        if (to !== undefined && from > to) throw new Error("to must not be earlier than from.");
         to = Math.min(to ?? most, most);
-        const n = Math.round(count), chosen = (times || Array.from({ length: n }, (_, i) => from + ((to - from) * (i + 0.5)) / n)).map((x) => Math.min(Math.max(0, x), most)).sort((a, b) => a - b), tall = chosen.length === 1 ? 720 : chosen.length <= 4 ? 360 : 200, sheet = contactSheet(m ? await picturesOfFile(m, chosen, tall) : await takePictures(editor.project(), editor.media, chosen, tall), chosen);
+        const hi = to >= most && most > 0.02 ? most - 0.01 : to, lo = Math.min(from, hi);
+        const n = Math.round(count), chosen = (times || (n === 1 ? [(lo + hi) / 2] : Array.from({ length: n }, (_, i) => lo + ((hi - lo) * i) / (n - 1)))).map((x) => Math.min(Math.max(0, x), most)).sort((a, b) => a - b), tall = height ? Math.round(height) : chosen.length === 1 ? 720 : chosen.length <= 4 ? 360 : 200, sheet = contactSheet(m ? await picturesOfFile(m, chosen, tall) : await takePictures(editor.project(), editor.media, chosen, tall), chosen);
         if (show) { showSheet(sheet); return { shown: chosen.map(round) }; }
         return { times: chosen.map(round), image: sheet.toDataURL("image/jpeg", 0.8) };
       } },
@@ -136,28 +159,33 @@ export function offerTools(editor) {
     { name: "note_done", description: "Removes a note of the person, of an item or of a time, after you did what it asks for.", input: { id }, need: ["id"], aim: ({ id: key }) => item(key), run({ id: key }) { if (editor.project().notes.some((n) => n.id === key)) { editor.change((p) => { p.notes = p.notes.filter((n) => n.id !== key); }); return after(); } const { item: x } = found(key); editor.change(() => { x.note = ""; }); return after(); } },
     { name: "go_to", read: true, description: "Shows the person a moment. Not carried out while they work or watch, or while another agent shows something; shown says so. You never need it for yourself: look and listen take times.", input: { time: seconds("the moment") }, need: ["time"], aim: () => $("head"), run: ({ time }, who) => { const why = editor.present(time, who); return { shown: !why, ...(why ? { why } : {}), playhead: round(editor.now()) }; } },
     { name: "play", read: true, description: "Plays the edit for the person, or stops what an agent plays. Not carried out while the person works or watches.", input: { on: { type: "boolean", description: "false stops" } }, aim: () => $("play"), run: ({ on = true }, who) => { fresh(); const why = editor.playFor(who, on); return { playing: editor.playing(), ...(why ? { why } : {}) }; } },
-    { name: "add", description: "Puts a file that the person has opened onto the timeline: into the row of clips, on top of the picture, or as music under it. Music begins at volume 0.4.",
-      input: { file: word("id or name of the file"), track: word("where", ["clips", "overlays", "music"]), before: word("id of the clip it comes before; the end when missing"), at: seconds("begin, for overlays and music"), ...SOURCE }, need: ["file", "track"], aim: () => $("files"),
-      run({ file, track, before, at = 0, start = 0, end }) {
+    { name: "add", description: "Puts a file that the person has opened onto the timeline: into the row of clips, on top of the picture, or as music under it. Music begins at volume 0.4 unless volume is given. Accepts the same optional fields as change.",
+      input: { file: word("id or name of the file"), track: word("where", ["clips", "overlays", "music"]), before: word("id of the clip it comes before; the end when missing"), ...FIELDS.clips, ...FIELDS.overlays, ...FIELDS.music, ...SOURCE }, need: ["file", "track"], aim: () => $("files"),
+      run({ file, track, before, at = 0, start = 0, end, ...extra }) {
         const m = fileOf(file), key = newId();
-        if ((track === "music") !== (m.kind === "audio") && !(track === "music" && m.audio)) throw new Error(`${m.name} is ${m.kind}; it cannot go to ${track}.`);
+        checkTrackFile(track, m);
         if (before && found(before).track !== "clips") throw new Error("before must be the id of a clip.");
+        const bad = Object.keys(extra).length ? problem(extra, { type: "object", properties: FIELDS[track] }) : null;
+        if (bad) throw new Error(bad.replaceAll("input.", ""));
         const stop = Math.min(end ?? m.firstLength + start, m.duration);
         if (stop - start < 0.05) throw new Error(`end must be later than start; the file is ${round(m.duration)} seconds long`);
         const piece = { id: key, media: m.id, start, end: stop, volume: 1, fadeIn: 0, fadeOut: 0 };
         editor.change((p) => {
-          if (track === "music") p.music.push({ ...piece, at, volume: p.clips.length ? 0.4 : 1 });
-          else if (track === "overlays") p.overlays.push({ ...LOOK, ...piece, speed: 1, fit: "contain", at, x: 0.76, y: 0.24, size: 0.4 });
-          else { p.clips.push({ ...LOOK, ...piece, speed: 1, fit: "contain" }); if (before) reorder(p.clips, key, p.clips.findIndex((c) => c.id === before)); }
+          const base = track === "music" ? { ...piece, at, volume: p.clips.length ? 0.4 : 1 }
+            : track === "overlays" ? { ...LOOK, ...piece, speed: 1, fit: "contain", at, x: 0.76, y: 0.24, size: 0.4 }
+            : { ...LOOK, ...piece, speed: 1, fit: "contain" };
+          put(track, base, extra);
+          p[track].push(base);
+          if (track === "clips" && before) reorder(p.clips, key, p.clips.findIndex((c) => c.id === before));
         });
         return after({ id: key });
       } },
-    { name: "change", description: "Changes one item: times, speed, volume, fades, place, size, colours, words. Only the given fields change. A clip in the row has no at: its place follows from the order.",
-      input: { id, ...FIELDS.clips, ...FIELDS.overlays, ...FIELDS.music, ...FIELDS.texts, size: number("overlay: width, text: height of the letters, as part of the picture", [LIMITS.textSize[0], LIMITS.size[1]]) }, need: ["id"], aim: ({ id: key }) => item(key),
-      run({ id: key, ...values }) {
+    { name: "change", description: "Changes one item: file, times, speed, volume, fades, place, size, colours, words. Only the given fields change. A clip in the row has no at: its place follows from the order.",
+      input: { id, file: word("id or name of a file, to replace media while keeping position and settings"), ...FIELDS.clips, ...FIELDS.overlays, ...FIELDS.music, ...FIELDS.texts, size: number("overlay: width, text: height of the letters, as part of the picture", [LIMITS.textSize[0], LIMITS.size[1]]) }, need: ["id"], aim: ({ id: key }) => item(key),
+      run({ id: key, file, ...values }) {
         const { track, item: x } = found(key), bad = problem(values, { type: "object", properties: FIELDS[track] });
         if (bad) throw new Error(bad.replaceAll("input.", ""));
-        editor.change(() => put(track, x, values));
+        editor.change(() => put(track, x, file === undefined ? values : { ...values, file }));
         return after({ item: describe(track, x, x.at ?? layout(editor.project().clips).find((c) => c.clip === x).at) });
       } },
     { name: "cut_out", description: "Removes stretches of time from the row of clips and closes the gaps; the best way to cut out several mistakes or pauses at once. All ranges are in seconds of the timeline as it is now. Texts, music and pictures on top stay where they are, so cut before you add them.",
@@ -187,7 +215,14 @@ export function offerTools(editor) {
     { name: "add_subtitles", description: "Adds many texts at once from the words of an .srt or .vtt file, with times of the timeline.", input: { srt: word("the content of the file") }, need: ["srt"], aim: () => $("subtitles"),
       run({ srt }) { fresh(); const lines = readSubtitles(srt); if (!lines.length) throw new Error("No subtitles found. Each needs a line like 00:00:01,000 --> 00:00:02,500 and then the words, with an empty line between them."); editor.change((p) => { p.texts.push(...lines.map((x) => ({ id: newId(), size: 0.06, color: "#ffffff", style: "outline", x: 0.5, y: 0.85, ...x }))); }); return after({ added: lines.length }); } },
     { name: "set_shape", description: "Shape of the video. 9:16 is for phones.", input: { ratio: word("width to height", Object.keys(RATIOS)) }, need: ["ratio"], aim: () => $("ratios"), run({ ratio }) { editor.change((p) => { p.ratio = ratio; }); return { ratio }; } },
-    { name: "undo", description: "Takes back the last steps, also those of the person. A negative number does them again.", input: { steps: number("how many", [-50, 50]) }, aim: ({ steps = 1 }) => $(steps < 0 ? "redo" : "undo"), run({ steps = 1 }) { if (agents.size > 1) throw new Error("Several agents work here, and undo could take back a step of another one. Correct your own step with a new one, or ask the person."); for (let i = 0; i < Math.abs(steps); i++) editor.travel(steps > 0); return after(); } },
+    { name: "load_edit", description: "Replaces the whole edit from JSON produced by get_project or edit.json. All referenced files must already be open.", input: { json: word("JSON text of the edit") }, need: ["json"], aim: () => $("clips"),
+      run({ json }) {
+        let raw; try { raw = JSON.parse(json); } catch (error) { throw new Error(`This is not JSON: ${error.message}`); }
+        const loaded = normalizeForLoad(raw);
+        editor.change(() => editor.replaceProject(loaded));
+        return after({ clips: loaded.clips.length, overlays: loaded.overlays.length, texts: loaded.texts.length, music: loaded.music.length });
+      } },
+    { name: "undo", description: "Takes back the last steps, also those of the person. A negative number does them again. When several agents work, you may still undo your own last step (steps: 1) if nobody changed the edit after you.", input: { steps: number("how many", [-50, 50]) }, aim: ({ steps = 1 }) => $(steps < 0 ? "redo" : "undo"), run({ steps = 1 }, who) { if (agents.size > 1 && !(steps === 1 && editor.lastWriter() === who)) throw new Error("Several agents work here, and undo could take back a step of another one. Correct your own step with a new one, or ask the person."); for (let i = 0; i < Math.abs(steps); i++) editor.travel(steps > 0); return after(); } },
     { name: "export", read: true, writes: true, description: "Writes the finished video: into finished/ when a folder is open, otherwise into the downloads of the person. The answer names the kind of sound; opus is what a browser writes that cannot write AAC, and some phones and editors cannot play it. It is the edit as it is when you ask; others can go on working. Answers when it is done, which can take as long as the video or longer. Ask the person first.", input: { height: { type: "number", description: "short side in pixels", enum: [720, 1080, 1440, 2160] }, rate: { type: "number", description: "frames per second", enum: [24, 25, 30, 60] }, name: { ...word("like my-film, without an ending and without slashes"), pattern: "^[^\\\\/:*?\"<>|.][^\\\\/:*?\"<>|]{0,79}$" } }, aim: () => $("export"), run: async ({ height = 1080, rate = 30, name }) => { fresh(); const done = await editor.exportFile(height, rate, { name, agent: true }); if (done.failed) throw new Error(done.failed); return done; } },
   ].map((tool) => ({ ...tool, schema: { type: "object", properties: tool.input || {}, required: tool.need || [], additionalProperties: false } }));
 
@@ -208,6 +243,7 @@ export function offerTools(editor) {
       const bad = problem(input, tool.schema);
       if (bad) throw new Error(bad);
       if (stopped) throw new Error("The person has stopped you. Ask them before you go on; they can press the button in the page to let you continue.");
+      await editor.ready();
       agents.add(who);
       if (!tool.quiet) await pointer.goTo(tool.aim?.(input), name, who, Boolean(tool.read));
       const go = () => { if (stopped) throw new Error("The person has stopped you."); };
@@ -362,9 +398,10 @@ function makePointer() {
       const box = target.getBoundingClientRect(), frame = target.closest("#scroll, #right, #library")?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, into = (v, low, high) => Math.max(low, Math.min(high, v));
       const prev = a.at; a.at = null;
       const x = into(box.left + Math.min(box.width / 2, 300), Math.max(4, frame.left + 4), Math.min(innerWidth, frame.right) - 20);
-      let y = into(box.top + box.height / 2, Math.max(4, frame.top + 4), Math.min(innerHeight, frame.bottom) - 20);
+      let y = into(box.top + box.height / 2, Math.max(4, frame.top + 4), Math.min(innerHeight - 36, frame.bottom - 20));
       const others = [...arrows.values()].filter((o) => o !== a && o.at && !o.node.hidden && Math.abs(o.at.x - x) < 150).map((o) => o.at.y);
       for (let i = 0; i < arrows.size && others.some((o) => Math.abs(o - y) < BESIDE); i++) y += y + BESIDE > innerHeight - 40 ? -BESIDE * arrows.size : BESIDE;
+      node.classList.toggle("flip", x > innerWidth - 150);
       const does = code() === "zh" ? stepName(what) : what.replaceAll("_", " ");
       setBadge(node.lastElementChild, who, does);
       const small = !node.hidden && prev && Math.hypot(x - prev.x, y - prev.y) < MIN_MOVE;

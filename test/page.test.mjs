@@ -74,19 +74,13 @@ test("subtitles, other shapes, bad files, Chinese", async () => {
   await page.click("#language"); assert.equal(await page.locator("#export").innerText(), "导出");
 });
 
-test("three themes: dark remembers which light theme to return to", async () => {
+test("light/dark theme toggle persists across reloads", async () => {
   const { page, errors } = await start("rgb.$");
   const cur = () => page.evaluate(() => document.documentElement.dataset.theme);
-  assert.equal(await cur(), "paper");
-  await page.click("#themes .swatch.warm"); assert.equal(await cur(), "warm");
-  await page.click("#themes .dark-toggle"); assert.equal(await cur(), "dark");
-  await page.click("#themes .dark-toggle"); assert.equal(await cur(), "warm");
-  await page.click("#themes .swatch.paper"); assert.equal(await cur(), "paper");
-  await page.click("#themes .dark-toggle"); assert.equal(await cur(), "dark");
-  await page.click("#themes .dark-toggle"); assert.equal(await cur(), "paper");
-  await page.click("#themes .swatch.warm"); await page.click("#themes .dark-toggle");
+  assert.equal(await cur(), "light");
+  await page.click("#theme"); assert.equal(await cur(), "dark");
   await page.reload(); await page.waitForFunction(() => window.cutpage);
   assert.equal(await cur(), "dark");
-  await page.click("#themes .dark-toggle"); assert.equal(await cur(), "warm");
+  await page.click("#theme"); assert.equal(await cur(), "light");
   assert.deepEqual(errors, []);
 });

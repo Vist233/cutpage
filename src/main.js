@@ -71,7 +71,7 @@ function keepInFolder(text) {
   saving = saving.then(async () => { if (!folder || text === kept || text !== JSON.stringify(project)) return; if (await folder.save(writeEdit(project, rev + 1))) { rev++; kept = text; } }).catch(complain);
   return saving;
 }
-function empty() { stop(); outside = null; unwatch?.(); unwatch = folder = null; project = emptyProject(); selected = null; now = 0; past.length = future.length = steps.length = 0; fresh.clear(); media.clear(); kept = JSON.stringify(project); }
+function empty() { stop(); outside = null; unwatch?.(); unwatch = folder = null; lastWriter = null; project = emptyProject(); selected = null; now = 0; past.length = future.length = steps.length = 0; fresh.clear(); media.clear(); kept = JSON.stringify(project); }
 async function closeFolder() { await keep(); empty(); before = null; await store?.folder(null).catch(report); refresh(); drawFiles(); }
 async function chooseFolder() {
   let handle;
@@ -175,7 +175,7 @@ let autoPicked = null; // an item the page has selected by itself, when it was a
 
 // What an AI did: a list to look at, to jump to and to take back. A step that breaks a decision of the person is undone at once.
 const steps = [], fresh = new Set();
-let byAI = false;
+let byAI = false, lastWriter = null;
 function quietly(action) { const was = byAI; byAI = true; try { return action(); } finally { byAI = was; } }
 // The action is one moment, without waiting inside: so nothing the person does can fall into it.
 function step(name, action, who = "") {
@@ -185,7 +185,7 @@ function step(name, action, who = "") {
     const result = action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
     if (why) { project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
     const what = changes(JSON.parse(was), project);
-    if (what) { const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: [who, aboutStep(JSON.parse(was), what.ids, about)].filter(Boolean).join(" · "), who, was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (selected === autoPicked) selected = null; refresh(); }
+    if (what) { lastWriter = name === "undo" ? null : who; const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: [who, aboutStep(JSON.parse(was), what.ids, about)].filter(Boolean).join(" · "), who, was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (selected === autoPicked) selected = null; refresh(); }
     return result;
   } finally { byAI = false; }
 }
@@ -207,9 +207,9 @@ function aiDialog() {
 
 // Changing the edit
 
-function remember() { past.push(JSON.stringify(project)); if (past.length > HISTORY) past.shift(); future.length = 0; }
+function remember() { if (!byAI) lastWriter = null; past.push(JSON.stringify(project)); if (past.length > HISTORY) past.shift(); future.length = 0; }
 function change(action) { if (!byAI) stop(); remember(); const result = action(); refresh(); return result; }
-function travel(from, to) { if (!from.length) return; if (!byAI) stop(); to.push(JSON.stringify(project)); project = JSON.parse(from.pop()); refresh(); }
+function travel(from, to) { if (!from.length) return; if (!byAI) { stop(); lastWriter = null; } to.push(JSON.stringify(project)); project = JSON.parse(from.pop()); refresh(); }
 const find = (id) => { for (const track of ["clips", "overlays", "texts", "music"]) { const item = project[track].find((x) => x.id === id); if (item) return { track, item }; } return null; };
 function refresh() {
   if (selected && !find(selected)) selected = null;
@@ -226,14 +226,28 @@ function refresh() {
 // Preview
 
 function fit() { const [w, h] = sizeFor(project.ratio, PREVIEW_HEIGHT); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } }
-function reader(clip) { if (!readers.has(clip.id)) readers.set(clip.id, new FrameReader(media.get(clip.media), 1280)); return readers.get(clip.id); }
+function reader(clip) {
+  const m = media.get(clip.media), r = readers.get(clip.id);
+  if (r && r.media !== m) { r.close(); readers.delete(clip.id); }
+  if (!readers.has(clip.id)) readers.set(clip.id, new FrameReader(m, 1280));
+  return readers.get(clip.id);
+}
 let showing = false, wanted = false;
 // Draws the picture at `now`. While one is being read, only the newest wish is kept.
 async function show() {
   drawHead(); wanted = true;
   if (showing || playing) return;
   showing = true;
-  while (wanted && !playing) { wanted = false; await Promise.all(picturesAt(project, now).map((p) => reader(p.item).seek(p.time).catch(report))); drawMoment(paint, project, now, reader); }
+  while (wanted && !playing) {
+    wanted = false;
+    const seen = picturesAt(project, now);
+    await Promise.all(seen.map((p) => reader(p.item).seek(p.time).catch(report)));
+    if (playing) break;
+    if (wanted) continue;
+    drawMoment(paint, project, now, reader);
+    const keepIds = new Set(seen.map((p) => p.item.id));
+    for (const [id, r] of readers) if (!keepIds.has(id)) { r.close(); readers.delete(id); }
+  }
   showing = false;
 }
 // Plays the edit as it is now; what agents change meanwhile is seen after it. `by`: the agent that began it.
@@ -329,10 +343,10 @@ function place(m, voiceAt) {
   });
 }
 // On a phone the tools of the page move to where a thumb reaches them; the panel takes the place of the timeline while it is open.
-const home = new Map(["add", "files", "ratios", "themes", "fresh", "language", "note"].map((id) => [id, [$(id).parentNode, $(id).nextSibling]]));
+const home = new Map(["add", "files", "ratios", "theme", "fresh", "language", "note"].map((id) => [id, [$(id).parentNode, $(id).nextSibling]]));
 function arrange() {
   for (const [id, [parent, next]] of [...home].reverse()) parent.insertBefore($(id), next);
-  if (phone.matches) { $("tools").firstElementChild.prepend($("add"), $("panel")); $("tools").firstElementChild.append($("note")); $("whole").append($("ratios"), $("files"), $("fresh"), $("themes"), $("language")); }
+  if (phone.matches) { $("tools").firstElementChild.prepend($("add"), $("panel")); $("tools").firstElementChild.append($("note")); $("whole").append($("ratios"), $("files"), $("fresh"), $("theme"), $("language")); }
   panel(false);
 }
 function panel(open) { document.body.classList.toggle("panel", open); if (!open) drawTimeline(); }
@@ -436,7 +450,15 @@ function drawTimeline() {
   fill("clips", () => layout(project.clips).map((p) => drawItem(p.clip, "clips", p.at, p.length)));
   $("overlays").hidden = !project.overlays.length; fill("overlays", () => project.overlays.map((o) => drawItem(o, "overlays", o.at, lengthOf(o))));
   fill("texts", () => project.texts.map((x) => drawItem(x, "texts", x.at, x.length)));
-  fill("music", () => project.music.map((m) => drawItem(m, "music", m.at, m.end - m.start)));
+  // Pack overlapping audio clips onto separate rows so stacked tracks stay visible.
+  const ends = [], rows = new Map();
+  for (const m of [...project.music].sort((a, b) => a.at - b.at)) {
+    let r = ends.findIndex((e) => e <= m.at + 0.01);
+    if (r < 0) { r = ends.length; ends.push(0); }
+    ends[r] = m.at + (m.end - m.start); rows.set(m.id, r);
+  }
+  $("music").style.height = ends.length > 1 ? `${ends.length * 46 - 4}px` : "";
+  fill("music", () => project.music.map((m) => { const n = drawItem(m, "music", m.at, m.end - m.start); if (ends.length > 1) { n.style.top = `${rows.get(m.id) * 46}px`; n.style.bottom = "auto"; n.style.height = "42px"; } return n; }));
   drawHead();
 }
 let sliding = false, holding = false; // a finger moves the timeline, or holds an item of it
@@ -679,7 +701,7 @@ async function exportCut(project, control, height, rate, wanted, agent) {
   const name = wanted ?? `${videoName()}-cut`, what = JSON.stringify(project), [w, h] = sizeFor(project.ratio, height);
   let writable, place = null;
   if (folder) { try { const format = await chooseFormat(w, h, bitrateFor(w, h, rate)); place = await folder.finished(`${name}.${format?.ending ?? "mp4"}`); writable = place.writable; } catch (error) { report(error); return { failed: "The folder cannot be written to." }; } }
-  else if (window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
+  else if (!agent && window.showSaveFilePicker && (bitrateFor(w, h, rate) / 8) * total(project) > BIG_FILE) { try { writable = await (await showSaveFilePicker({ suggestedName: `${name}.mp4` })).createWritable(); } catch { return { failed: "No place to save was chosen." }; } }
   const tell = agent ? () => {} : dialog, bar = el("progress", { max: 1, value: 0 }), left = el("p", { className: "soft" }, t("working")), started = performance.now(), abort = () => control.abort();
   if (!agent) $("dialog").addEventListener("close", abort);
   tell(el("div", { className: "body" }, el("h2", {}, t("exportTitle")), bar, left, el("div", { className: "row" }, closeButton("cancel"))));
@@ -709,31 +731,20 @@ function labels() {
   const goOn = before && !folder ? `${t("goOn")} ${before.name}` : null;
   $("folder").hidden = $("empty-folder").hidden = !canOpenFolders() || (finger.matches && phone.matches && !folder); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
   document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0); document.body.classList.toggle("handheld", finger.matches && phone.matches && !folder && !steps.length); $("done").textContent = t("panelDone"); $("tell").textContent = t("tell"); $("on-phone").textContent = t("onPhone");
-  if (phone.matches) { if (media.size) $("whole").append($("themes"), $("language")); else $("export").before($("themes"), $("language")); }
+  if (phone.matches) { if (media.size) $("whole").append($("theme"), $("language")); else $("export").before($("theme"), $("language")); }
   if (!media.size) drawStart(goOn);
   $("ratios").replaceChildren(...Object.entries(RATIOS).map(([r]) => { const [w, h] = r.split(":"); return el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, el("i", { style: `aspect-ratio:${w}/${h}` }), r); }));
-  drawThemes();
+  drawTheme();
 }
-const LIGHTS = ["paper", "warm"];
-let lightTheme = LIGHTS.includes(localStorage.cutpageLight) ? localStorage.cutpageLight : "paper";
-let theme = ["paper", "warm", "dark"].includes(localStorage.cutpageTheme) ? localStorage.cutpageTheme : lightTheme;
-if (LIGHTS.includes(theme)) lightTheme = theme;
+let theme = localStorage.cutpageTheme === "dark" ? "dark" : "light";
 document.documentElement.dataset.theme = theme;
-function setTheme(next) {
-  theme = next;
-  if (LIGHTS.includes(next)) { lightTheme = next; localStorage.cutpageLight = next; }
-  localStorage.cutpageTheme = next;
-  document.documentElement.dataset.theme = next;
-  drawThemes();
+function drawTheme() {
+  const isDark = theme === "dark", label = t(isDark ? "themeLight" : "themeDark");
+  $("theme").replaceChildren(icon(isDark ? "sun" : "moon"));
+  $("theme").title = $("theme").ariaLabel = label;
+  $("theme").ariaPressed = String(isDark);
 }
-function drawThemes() {
-  const isDark = theme === "dark";
-  $("themes").replaceChildren(
-    ...LIGHTS.map((k) => { const label = t(k === "paper" ? "themePaper" : "themeWarm"); return el("button", { type: "button", className: `swatch ${k}`, title: label, ariaLabel: label, ariaPressed: String(theme === k), onclick: () => setTheme(k) }, el("i")); }),
-    el("s"),
-    el("button", { type: "button", className: "dark-toggle", title: t(isDark ? "themeLight" : "themeDark"), ariaLabel: t(isDark ? "themeLight" : "themeDark"), ariaPressed: String(isDark), onclick: () => setTheme(isDark ? lightTheme : "dark") }, icon(isDark ? "sun" : "moon")),
-  );
-}
+$("theme").onclick = () => { theme = localStorage.cutpageTheme = theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = theme; drawTheme(); };
 // The first page. The strip shows the idea: the AI cuts the pauses, but not the one that the person wants to keep.
 const STRIP = [120, -46, 88, -30, 150, 120, 96, -54, 78];
 function drawStart(goOn) {
@@ -790,7 +801,8 @@ function notNow(who) {
 }
 async function listened() { let waits; while ((waits = [...project.clips, ...project.music].map((x) => media.get(x.media)).filter((m) => m.audio && !m.levels && !m.deaf)).length) for (const m of waits) { hear(m); await m.listening; m.deaf = !m.levels; } }
 const ai = offerTools({
-  project: () => project, selected: () => selected, media, find, now: () => now, exportFile: runExport, handFree, listened,
+  ready: () => ready, lastWriter: () => lastWriter,
+  project: () => project, replaceProject: (next) => { project = next; }, selected: () => selected, media, find, now: () => now, exportFile: runExport, handFree, listened,
   stopAll() { if (playing?.by) stop(); exporting?.abort(); },
   // Shows the person a moment, or says why not now.
   present(time, who) { const why = playing ? "The edit is playing." : notNow(who); if (!why) goTo(time); return why; },
