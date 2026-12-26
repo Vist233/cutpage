@@ -1,5 +1,5 @@
 import { emptyProject, layout, lengthOf, total, picturesAt, clipAt, duplicate, lift, lower, LOOK, LIMITS, trim, reorder, remove, cutSilence, readSubtitles, writeSubtitles, sizeFor, newId, RATIOS, cutItem, cutAway } from "./project.js";
-import { openMedia, loadThumbs, loadLevels, FrameReader, placeSound, LEVEL_RATE } from "./media.js";
+import { openMedia, blankMedia, loadThumbs, loadLevels, FrameReader, placeSound, LEVEL_RATE } from "./media.js";
 import { drawMoment, drawText, textsAt, overlayBox } from "./picture.js";
 import { exportVideo, takePictures, soundPieces, bitrateFor, chooseFormat } from "./export.js";
 import { offerTools } from "./agent.js";
@@ -47,6 +47,7 @@ async function restore() {
   if (!old) return;
   for (const { id, name, type, file } of old.files) { try { await prepare(new File([file], name, { type }), id); } catch (error) { report(error); } }
   const loaded = { ...emptyProject(), ...old.project };
+  if ([...loaded.clips, ...loaded.overlays].some((x) => x.media === "blank")) ensureBlank();
   for (const track of ["clips", "overlays", "music"]) loaded[track] = loaded[track].filter((x) => media.has(x.media));
   if (!media.size) return;
   project = loaded; kept = JSON.stringify(old.project); refresh(); drawFiles();
@@ -56,7 +57,7 @@ function newDialog() {
   stop();
   if (folder) return closeFolder();
   dialog(el("div", { className: "body" }, el("h2", {}, t("fresh")), el("p", { className: "soft" }, t("freshText")), el("div", { className: "row" }, closeButton("cancel"), el("button", { className: "main", onclick: async () => {
-    $("dialog").close(); project = emptyProject(); selected = null; now = 0; past.length = future.length = 0; media.clear();
+    $("dialog").close(); project = emptyProject(); selected = null; now = 0; past.length = future.length = steps.length = 0; fresh.clear(); lastWriter = null; media.clear();
     refresh(); drawFiles(); await files; await store?.clear().catch(complain); kept = "";
   } }, t("fresh")))));
 }
@@ -185,7 +186,7 @@ function step(name, action, who = "") {
     const result = action(), why = broken(JSON.parse(was), project, (x) => x.text || media.get(x.media)?.name);
     if (why) { project = JSON.parse(was); past.splice(0, Infinity, ...old[0]); future.splice(0, Infinity, ...old[1]); refresh(); throw new Error(why); }
     const what = changes(JSON.parse(was), project);
-    if (what) { lastWriter = name === "undo" ? null : who; const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: [who, aboutStep(JSON.parse(was), what.ids, about)].filter(Boolean).join(" · "), who, was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (selected === autoPicked) selected = null; refresh(); }
+    if (what) { lastWriter = name === "undo" || name === "file" ? null : who; const about = name === "change" ? kinds(JSON.parse(was), project, what.ids) : []; steps.push({ name: about.length && about.length <= 2 ? `${name}:${about.join("+")}` : name, at: what.at, about: [who, aboutStep(JSON.parse(was), what.ids, about)].filter(Boolean).join(" · "), who, was }); if (steps.length > HISTORY) steps.shift(); for (const id of what.ids) fresh.add(id); if (selected === autoPicked) selected = null; refresh(); }
     return result;
   } finally { byAI = false; }
 }
@@ -365,7 +366,7 @@ async function record() {
   };
   recorder.start(); await play(); drawButtons();
 }
-const textLook = () => { const { size, color, style, x, y } = project.texts.at(-1) || { size: 0.075, color: "#ffffff", style: "outline", x: 0.5, y: 0.85 }; return { size, color, style, x, y }; };
+const textLook = () => { const { size, color, style, x, y, font, weight, spacing } = project.texts.at(-1) || { size: 0.075, color: "#ffffff", style: "outline", x: 0.5, y: 0.85 }; return { size, color, style, x, y, ...(font ? { font } : {}), ...(weight ? { weight } : {}), ...(spacing !== undefined ? { spacing } : {}) }; };
 function addSubtitles(text, name) {
   const found = readSubtitles(text);
   if (!found.length) return say(`${name} ${t("noSubtitles")}`);
@@ -405,8 +406,9 @@ function drawButtons() {
   $("text").disabled = $("subtitles").disabled = !media.size; $("remove").disabled = $("duplicate").disabled = !selected; $("undo").disabled = !past.length; $("redo").disabled = !future.length;
   document.body.classList.toggle("picked", Boolean(selected)); name($("panel"), "sliders", t(selected ? "adjust" : "whole"));
 }
+function ensureBlank() { if (!media.has("blank")) media.set("blank", blankMedia()); return media.get("blank"); }
 function drawFiles() {
-  $("files").replaceChildren(...[...media.values()].map((m) => {
+  $("files").replaceChildren(...[...media.values()].filter((m) => m.id !== "blank").map((m) => {
     const face = el("span", { className: "face" }), thumb = m.thumbs[Math.min(1, m.thumbs.length - 1)]?.picture;
     if (thumb) { const picture = el("canvas", { width: thumb.width, height: thumb.height }); picture.getContext("2d").drawImage(thumb, 0, 0); face.append(picture); } else if (m.kind === "audio") face.append(icon("music"));
     return el("button", { className: "file", title: `${m.name}\n${t("use")}`, onclick: () => place(m) }, face, el("b", {}, m.name), el("span", { className: "soft" }, m.kind === "image" ? `${m.width}×${m.height}` : stamp(m.duration, false)));
@@ -534,7 +536,7 @@ function fillSide() {
   const percent = (v) => `${Math.round(v * 100)}%`;
   if (track === "texts") box.replaceChildren(...[about("text"), el("textarea", { id: "words", "data-key": "text", rows: 3, value: item.text, ariaLabel: t("text"), oninput: (e) => set("text", e.target.value), onchange: () => { first = true; } }), ...mine(), fine(slider("size", "size", percent, LIMITS.textSize), choice("style", "style", ["outline", "box", "plain"]),
     el("label", {}, el("span", {}, t("color")), el("input", { type: "color", "data-key": "color", value: item.color, ariaLabel: t("color"), oninput: (e) => set("color", e.target.value), onchange: () => { first = true; } })), el("p", { className: "soft" }, t("drag")),
-    project.texts.length > 1 ? el("button", { onclick: () => change(() => { const { size, color, style, x, y } = item; for (const other of project.texts) Object.assign(other, { size, color, style, x, y }); }) }, t("allTexts")) : null, el("button", { onclick: () => save(new Blob([writeSubtitles(project.texts)], { type: "text/plain" }), "subtitles.srt") }, t("saveSubtitles")))].flat().filter(Boolean));
+    project.texts.length > 1 ? el("button", { onclick: () => change(() => { const { size, color, style, x, y, font, weight, spacing } = item, patch = { size, color, style, x, y, ...(font ? { font } : {}), ...(weight ? { weight } : {}), ...(spacing !== undefined ? { spacing } : {}) }; for (const other of project.texts) Object.assign(other, patch); }) }, t("allTexts")) : null, el("button", { onclick: () => save(new Blob([writeSubtitles(project.texts)], { type: "text/plain" }), "subtitles.srt") }, t("saveSubtitles")))].flat().filter(Boolean));
   else {
     const m = media.get(item.media);
     const picture = track !== "music", fold = (name, ...inside) => el("details", { open: opened.has(name), ontoggle: (e) => { if (e.target.open) opened.add(name); else opened.delete(name); } }, el("summary", {}, t(name)), inside);
@@ -801,7 +803,7 @@ function notNow(who) {
 }
 async function listened() { let waits; while ((waits = [...project.clips, ...project.music].map((x) => media.get(x.media)).filter((m) => m.audio && !m.levels && !m.deaf)).length) for (const m of waits) { hear(m); await m.listening; m.deaf = !m.levels; } }
 const ai = offerTools({
-  ready: () => ready, lastWriter: () => lastWriter,
+  ready: () => ready, lastWriter: () => lastWriter, ensureBlank,
   project: () => project, replaceProject: (next) => { project = next; }, selected: () => selected, media, find, now: () => now, exportFile: runExport, handFree, listened,
   stopAll() { if (playing?.by) stop(); exporting?.abort(); },
   // Shows the person a moment, or says why not now.

@@ -5,6 +5,11 @@ import { newId, lengthOf, strength, fadesOf, loudnessAt } from "./project.js";
 
 export const LEVEL_RATE = 50; // loudness values per second
 const IMAGE_LENGTH = 4, IMAGE_LONGEST = 3600, BLOCK = 1; // seconds
+let blankCanvas;
+export function blankMedia() {
+  if (!blankCanvas) { blankCanvas = new OffscreenCanvas(16, 9); blankCanvas.getContext("2d").fillRect(0, 0, 16, 9); }
+  return { id: "blank", name: "blank", kind: "image", picture: blankCanvas, width: 16, height: 9, duration: IMAGE_LONGEST, firstLength: 2, base: 0, thumbs: [{ time: 0, picture: blankCanvas }], levels: null, audio: null };
+}
 
 export async function openMedia(file, id = newId()) {
   const media = { id, name: file.name, base: 0, width: 0, height: 0, thumbs: [], levels: null };

@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { problem, FIELDS, WORDS } from "../src/fields.js";
 import { writeEdit, readEdit } from "../src/edit-file.js";
+import { broken } from "../src/rules.js";
 import { textFaults, hardCuts } from "../src/check.js";
 import { emptyProject, LOOK, layout, total, split, cutRanges } from "../src/project.js";
 import { start, file } from "./harness.mjs";
@@ -198,7 +199,87 @@ test("e2e: pointer flips left near right edge and clamps above bottom edge", asy
     const b = ptr?.querySelector("b")?.getBoundingClientRect();
     return { flip: ptr?.classList.contains("flip"), right: b?.right, bottom: b?.bottom, vw: innerWidth, vh: innerHeight };
   });
-  assert.ok(bounds.right <= bounds.vw + 1, `pointer badge clipped right edge: ${JSON.stringify(bounds)}`);
-  assert.ok(bounds.bottom <= bounds.vh + 1, `pointer badge clipped bottom edge: ${JSON.stringify(bounds)}`);
+  assert.equal(bounds.right <= bounds.vw + 1, true, `pointer badge clipped right edge: ${JSON.stringify(bounds)}`);
+  assert.equal(bounds.bottom <= bounds.vh + 1, true, `pointer badge clipped bottom edge: ${JSON.stringify(bounds)}`);
+  assert.deepEqual(errors, []);
+});
+
+test("unit: broken() accepts keep:true clip after writeEdit/readEdit 3-decimal rounding and empty to/hide stripping", () => {
+  const files = new Map([["a.mp4", 10]]);
+  const p = { ...emptyProject(), clips: [baseClip("c1", 1 / 3, 2 / 3 + 2, { keep: true, to: {}, hide: [] })] };
+  const { project: back } = readEdit(writeEdit(p, 1), files);
+  assert.equal(broken(p, back), null, "untouched keep:true clip must survive serialization precision");
+});
+
+test("e2e: built-in blank clip works without files, skips dark check, survives load_edit and reload, stays out of sidebar", { timeout: 60_000 }, async () => {
+  const { page, errors } = await start("rgb.$");
+  await page.evaluate(() => window.cutpage.watch(false));
+  const added = await as(page, "Mia", "add", { file: "blank", track: "clips", end: 2 });
+  assert.equal(added.error, undefined, added.error);
+  const p = await as(page, "Mia", "get_project");
+  assert.equal(p.clips.length, 2);
+  assert.equal(p.files.some((f) => f.name === "blank"), false, "blank must not pollute file list");
+  assert.equal(await page.locator("#files .file").count(), 1);
+  const checked = await as(page, "Mia", "check");
+  assert.deepEqual(checked.blackPicturesAt, [], "intentional blank clip must not trigger black-frame warning");
+  // Round-trip load_edit + reload restore
+  const loaded = await as(page, "Mia", "load_edit", { json: JSON.stringify(p) });
+  assert.equal(loaded.error, undefined, loaded.error);
+  await page.waitForTimeout(700);
+  await page.reload();
+  await page.waitForFunction(() => window.cutpage);
+  assert.equal((await as(page, "Mia", "get_project")).clips.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test("e2e: Start fresh clears AI steps without crashing, and undo rejects fractional steps", async () => {
+  const { page, errors } = await start("rgb.$");
+  await page.evaluate(() => window.cutpage.watch(false));
+  await as(page, "Mia", "add_text", { text: "temp", at: 0, length: 1 });
+  assert.match((await as(page, "Mia", "undo", { steps: 1.5 })).error, /whole number/);
+  assert.ok(await page.locator("#steps").isVisible());
+  await page.click("#fresh");
+  await page.locator("dialog button.main").click();
+  assert.equal(await page.locator("#steps").count(), 0, "#steps must be cleared on Start fresh");
+  // look on empty timeline must throw clear error
+  assert.match((await as(page, "Mia", "look", { count: 2 })).error, /empty/);
+  assert.deepEqual(errors, []);
+});
+
+test("e2e: textLook and Apply to all texts preserve font, weight and spacing", async () => {
+  const { page, errors } = await start("rgb.$");
+  await page.evaluate(() => window.cutpage.watch(false));
+  const t1 = await as(page, "Mia", "add_text", { text: "标题一", at: 0, length: 2, font: "serif", weight: 300, spacing: 0.25 });
+  const t2 = await as(page, "Mia", "add_text", { text: "标题二", at: 2, length: 2 });
+  assert.equal(t1.error, undefined);
+  assert.equal(t2.error, undefined);
+  await page.locator("#texts .item").first().click();
+  await page.getByRole("button", { name: /^(Apply to all texts|应用到全部文字)$/ }).click();
+  const afterAll = await as(page, "Mia", "get_project");
+  const second = afterAll.texts.find((x) => x.id === t2.id);
+  assert.deepEqual([second.font, second.weight, second.spacing], ["serif", 300, 0.25]);
+  // Clicking UI #text button (textLook) also inherits typography
+  await page.click("#text");
+  const afterNew = await as(page, "Mia", "get_project");
+  const newest = afterNew.texts.at(-1);
+  assert.deepEqual([newest.font, newest.weight, newest.spacing], ["serif", 300, 0.25]);
+  assert.deepEqual(errors, []);
+});
+
+test("e2e: 10 stacked audio tracks keep preview visible and atomic error guards hold", async () => {
+  const { page, errors } = await start("rgb.$", "tall.$", "tone.wav");
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.evaluate(() => window.cutpage.watch(false));
+  const wav = file("tone.wav").split("/").pop(), vid = file("rgb.$").split("/").pop();
+  for (let i = 0; i < 10; i++) await as(page, "Mia", "add", { file: wav, track: "music", at: i * 0.2, start: 0, end: 3, volume: 0.2 });
+  const previewH = await page.evaluate(() => Math.round(document.querySelector("#preview").getBoundingClientRect().height));
+  assert.ok(previewH >= 180, `10 stacked audio tracks crushed #preview to ${previewH}px`);
+
+  // Atomic rejection checks: end < start, duplicate IDs in load_edit, count:1 midpoint look
+  assert.match((await as(page, "Mia", "add", { file: vid, track: "clips", start: 4, end: 2 })).error, /later than start/);
+  assert.match((await as(page, "Mia", "load_edit", { json: JSON.stringify({ clips: [{ id: "dup", file: vid, start: 0, end: 1 }, { id: "dup", file: vid, start: 1, end: 2 }] }) })).error, /twice/);
+  const one = await as(page, "Mia", "look", { from: 0, to: 4, count: 1 });
+  assert.equal(one.error, undefined);
+  assert.deepEqual(one.times, [2]);
   assert.deepEqual(errors, []);
 });

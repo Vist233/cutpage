@@ -17,7 +17,7 @@ const round = (n) => Math.round(n * 1000) / 1000;
 export function offerTools(editor) {
   const $ = (name) => document.getElementById(name), item = (key) => document.querySelector(`.item[data-id="${CSS.escape(key)}"]`);
   const found = (key) => { const at = editor.find(key); if (!at) throw new Error(`There is no item with the id "${key}". Ask get_project for the ids.`); return at; };
-  const fileOf = (key) => { const all = [...editor.media.values()], m = editor.media.get(key) || all.findLast((x) => x.name === key); if (!m) throw new Error(`There is no file "${key}". Files: ${all.map((x) => x.name).join(", ") || "none yet; the person has to add some"}`); return m; };
+  const fileOf = (key) => { if (key === "blank") return editor.ensureBlank(); const all = [...editor.media.values()].filter((x) => x.id !== "blank"), m = editor.media.get(key) || all.findLast((x) => x.name === key); if (!m) throw new Error(`There is no file "${key}". Files: ${all.map((x) => x.name).join(", ") || "none yet; the person has to add some"}`); return m; };
   const fresh = () => { if (!total(editor.project())) throw new Error("The timeline is empty."); };
 
   // The parts of an item that differ from the standard, in the words the tools use.
@@ -31,7 +31,7 @@ export function offerTools(editor) {
     const p = editor.project();
     return {
       ...(p.wish ? { wish: p.wish } : {}), ...(p.notes.length ? { notes: p.notes.map((n) => ({ ...n, at: round(n.at) })) } : {}), length: round(total(p)), ratio: p.ratio, playhead: round(editor.now()), ...(editor.playing() ? { playing: true } : {}), ...(editor.selected() ? { selected: editor.selected() } : {}),
-      files: [...editor.media.values()].map((m) => ({ file: m.id, name: m.name, kind: m.kind, ...(m.kind === "image" ? {} : { seconds: round(m.duration) }), ...(m.width ? { width: m.width, height: m.height } : {}), sound: Boolean(m.audio) })),
+      files: [...editor.media.values()].filter((m) => m.id !== "blank").map((m) => ({ file: m.id, name: m.name, kind: m.kind, ...(m.kind === "image" ? {} : { seconds: round(m.duration) }), ...(m.width ? { width: m.width, height: m.height } : {}), sound: Boolean(m.audio) })),
       clips: layout(p.clips).map((c) => describe("clips", c.clip, c.at)), overlays: p.overlays.map((x) => describe("overlays", x, x.at)), texts: p.texts.map((x) => describe("texts", x, x.at)), music: p.music.map((x) => describe("music", x, x.at)),
     };
   }
@@ -222,7 +222,7 @@ export function offerTools(editor) {
         editor.change(() => editor.replaceProject(loaded));
         return after({ clips: loaded.clips.length, overlays: loaded.overlays.length, texts: loaded.texts.length, music: loaded.music.length });
       } },
-    { name: "undo", description: "Takes back the last steps, also those of the person. A negative number does them again. When several agents work, you may still undo your own last step (steps: 1) if nobody changed the edit after you.", input: { steps: number("how many", [-50, 50]) }, aim: ({ steps = 1 }) => $(steps < 0 ? "redo" : "undo"), run({ steps = 1 }, who) { if (agents.size > 1 && !(steps === 1 && editor.lastWriter() === who)) throw new Error("Several agents work here, and undo could take back a step of another one. Correct your own step with a new one, or ask the person."); for (let i = 0; i < Math.abs(steps); i++) editor.travel(steps > 0); return after(); } },
+    { name: "undo", description: "Takes back the last steps, also those of the person. A negative number does them again. When several agents work, you may still undo your own last step (steps: 1) if nobody changed the edit after you.", input: { steps: number("how many", [-50, 50]) }, aim: ({ steps = 1 }) => $(steps < 0 ? "redo" : "undo"), run({ steps = 1 }, who) { if (!Number.isInteger(steps)) throw new Error("steps must be a whole number."); if (agents.size > 1 && !(steps === 1 && editor.lastWriter() === who)) throw new Error("Several agents work here, and undo could take back a step of another one. Correct your own step with a new one, or ask the person."); for (let i = 0; i < Math.abs(steps); i++) editor.travel(steps > 0); return after(); } },
     { name: "export", read: true, writes: true, description: "Writes the finished video: into finished/ when a folder is open, otherwise into the downloads of the person. The answer names the kind of sound; opus is what a browser writes that cannot write AAC, and some phones and editors cannot play it. It is the edit as it is when you ask; others can go on working. Answers when it is done, which can take as long as the video or longer. Ask the person first.", input: { height: { type: "number", description: "short side in pixels", enum: [720, 1080, 1440, 2160] }, rate: { type: "number", description: "frames per second", enum: [24, 25, 30, 60] }, name: { ...word("like my-film, without an ending and without slashes"), pattern: "^[^\\\\/:*?\"<>|.][^\\\\/:*?\"<>|]{0,79}$" } }, aim: () => $("export"), run: async ({ height = 1080, rate = 30, name }) => { fresh(); const done = await editor.exportFile(height, rate, { name, agent: true }); if (done.failed) throw new Error(done.failed); return done; } },
   ].map((tool) => ({ ...tool, schema: { type: "object", properties: tool.input || {}, required: tool.need || [], additionalProperties: false } }));
 

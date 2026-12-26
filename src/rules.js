@@ -15,7 +15,8 @@ export function places(project) {
 }
 const inside = ({ at, length }, [from, to]) => at >= from - NEARLY && at + length <= to + NEARLY;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const content = ({ note, ...rest }) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
+const clean = (v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(clean) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, clean(x)])) : v);
+const content = ({ note, ...rest }) => JSON.stringify(Object.entries(rest).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length) && !(v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, clean(v)]));
 
 // Says in words which decision of the person `after` breaks, or null.
 export function broken(before, after, nameOf = (item) => item.text || item.media) {

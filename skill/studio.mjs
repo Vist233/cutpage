@@ -12,8 +12,13 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, join, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const words = process.argv.slice(2), flag = (name) => { const i = words.indexOf(`--${name}`); return i < 0 ? undefined : words.splice(i, 2)[1]; };
-const show = words.includes("--show") && words.splice(words.indexOf("--show"), 1), port = Number(flag("port") ?? 4142), locale = flag("lang") ?? "en-US", given = flag("page"), browserArg = flag("browser") ?? "chrome", extraArgs = (flag("browser-args") ?? "").split(/\s+/).filter(Boolean), folder = resolve(words[0] ?? ".");
+const words = process.argv.slice(2), flag = (name) => {
+  const eq = words.findIndex((w) => w.startsWith(`--${name}=`));
+  if (eq >= 0) return words.splice(eq, 1)[0].slice(name.length + 3);
+  const i = words.indexOf(`--${name}`); return i < 0 ? undefined : words.splice(i, 2)[1];
+};
+const parseArgs = (s) => (s.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((t) => t.replace(/^(['"])(.*)\1$/, "$2"));
+const show = words.includes("--show") && words.splice(words.indexOf("--show"), 1), port = Number(flag("port") ?? 4142), locale = flag("lang") ?? "en-US", given = flag("page"), browserArg = flag("browser") ?? "chrome", extraArgs = parseArgs(flag("browser-args") ?? ""), folder = resolve(words[0] ?? ".");
 const LATEST = "https://github.com/Vist233/cutpage/releases/latest/download/cutpage.html", RATE = 30, WIDTH = 1920, HEIGHT = 1080, SCALE = 1.5;
 // Otherwise the steps would go to the studio that already runs there, on another folder.
 await new Promise((free, taken) => { const probe = createServer().once("error", taken).listen(port, "127.0.0.1", () => probe.close(free)); }).catch(() => {
@@ -26,30 +31,31 @@ if (!existsSync(file)) { const r = await fetch(LATEST); if (!r.ok) throw new Err
 const browserOpt = browserArg.includes("/") || browserArg.includes("\\") ? { executablePath: browserArg } : { channel: browserArg };
 const context = await chromium.launchPersistentContext(join(folder, ".chrome"), { ...browserOpt, headless: !show, locale, acceptDownloads: true, viewport: { width: WIDTH / SCALE, height: HEIGHT / SCALE }, deviceScaleFactor: SCALE, args: ["--autoplay-policy=no-user-gesture-required", ...extraArgs] });
 const saved = [];
-let page, pictures = 0, camera = null, recovering = null, crashSeq = 0, reportedCrash = 0;
+let page, pictures = 0, camera = null, startingFilm = false, recovering = null, crashSeq = 0, reportedCrash = 0;
 
 function startRecovery() {
   recovering ??= (async () => {
+    let fresh;
     try {
-      const fresh = await context.newPage();
+      fresh = await context.newPage();
       await page?.close().catch(() => {});
       await attachPage(fresh);
       await page.evaluate(() => window.cutpage.run("get_project"));
-    } catch (error) { console.error("cutpage recovery failed:", error); } finally { recovering = null; }
+    } catch (error) { await fresh?.close().catch(() => {}); console.error("cutpage recovery failed:", error); } finally { recovering = null; }
   })();
   return recovering;
 }
 
 async function attachPage(target) {
-  page = target;
-  page.on("download", async (d) => { const to = join(folder, d.suggestedFilename()); await d.saveAs(to); saved.push(to); });
-  page.on("crash", () => {
+  target.on("download", async (d) => { const to = join(folder, d.suggestedFilename()); await d.saveAs(to); saved.push(to); });
+  target.on("crash", () => {
     crashSeq++;
     if (camera) { const c = camera; camera = null; clearInterval(c.timer); c.out.stdin.end(); }
     startRecovery();
   });
-  await page.goto(pathToFileURL(file).href);
-  await page.waitForFunction(() => window.cutpage);
+  await target.goto(pathToFileURL(file).href);
+  await target.waitForFunction(() => window.cutpage);
+  page = target;
 }
 await attachPage(context.pages()[0] ?? (await context.newPage()));
 if (!(await page.locator("#bring").count())) { await context.close(); console.error(`${file} is older than this studio. Delete it and start again; the latest one is fetched.`); process.exit(1); }
@@ -67,7 +73,7 @@ async function follow(input, answer, as) {
 async function step({ tool, input = {} }, as) {
   await ensureReady();
   const before = saved.length, answer = await page.evaluate(([t, i, who]) => window.cutpage.run(t, i, { as: who }), [tool, input, as]);
-  if (tool === "export") { for (let i = 0; i < 100 && saved.length === before; i++) await page.waitForTimeout(100); return { ...answer, path: saved.at(-1) }; }
+  if (tool === "export") { for (let i = 0; i < 100 && saved.length === before; i++) await page.waitForTimeout(100); return { ...answer, path: saved.length > before ? saved.at(-1) : null }; }
   if (camera && !LOOKS.has(tool)) await follow(input, answer, as);
   for (const [key, value] of Object.entries(answer ?? {})) if (typeof value === "string" && value.startsWith("data:image/")) { const to = join(folder, "pictures", `${as || "look"}-${++pictures}.jpg`); writeFileSync(to, Buffer.from(value.slice(value.indexOf(",") + 1), "base64")); answer[key] = to; }
   return answer;
@@ -76,14 +82,22 @@ async function step({ tool, input = {} }, as) {
 async function film({ to, stop }) {
   await ensureReady();
   if (stop) { if (!camera) throw new Error("The camera is not running."); const { cdp, out, timer, name } = camera; camera = null; clearInterval(timer); await cdp.send("Page.stopScreencast").catch(() => {}); out.stdin.end(); if (out.exitCode === null && out.signalCode === null) await new Promise((r) => out.once("exit", r)); return { film: name }; }
-  if (camera) throw new Error(`The camera is already running: ${camera.name}`);
-  const name = inside(to ?? "work.mp4"), cdp = await context.newCDPSession(page), began = Date.now(); let last = await page.screenshot({ type: "jpeg", quality: 92 }), written = 0;
-  const out = spawn("ffmpeg", ["-v", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", RATE, "-i", "-", "-vf", `scale=${WIDTH}:${HEIGHT}:in_range=pc:out_range=tv,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-movflags", "+faststart", name].map(String), { stdio: ["pipe", "ignore", "inherit"] });
-  out.stdin.on("error", () => {});
-  cdp.on("Page.screencastFrame", ({ data, sessionId }) => { last = Buffer.from(data, "base64"); cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {}); });
-  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 92, maxWidth: WIDTH, maxHeight: HEIGHT });
-  camera = { cdp, out, name, timer: setInterval(() => { for (const due = ((Date.now() - began) / 1000) * RATE; written < due; written++) out.stdin.write(last); }, 1000 / RATE) };
-  return { film: name, running: true };
+  if (camera || startingFilm) throw new Error(`The camera is already running${camera ? `: ${camera.name}` : "."}`);
+  startingFilm = true;
+  let out;
+  try {
+    const name = inside(to ?? "work.mp4"), cdp = await context.newCDPSession(page), began = Date.now(); let last = await page.screenshot({ type: "jpeg", quality: 92 }), written = 0;
+    out = spawn("ffmpeg", ["-v", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", String(RATE), "-i", "-", "-vf", `scale=${WIDTH}:${HEIGHT}:in_range=pc:out_range=tv,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-movflags", "+faststart", name], { stdio: ["pipe", "ignore", "inherit"] });
+    out.stdin.on("error", () => {});
+    out.on("error", (e) => console.error("ffmpeg error:", e.message));
+    cdp.on("Page.screencastFrame", ({ data, sessionId }) => { last = Buffer.from(data, "base64"); cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {}); });
+    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 92, maxWidth: WIDTH, maxHeight: HEIGHT });
+    camera = { cdp, out, name, timer: setInterval(() => { for (const due = ((Date.now() - began) / 1000) * RATE; written < due; written++) out.stdin.write(last); }, 1000 / RATE) };
+    return { film: name, running: true };
+  } catch (error) {
+    if (out && out.exitCode === null) { out.stdin.end(); out.kill(); }
+    throw error;
+  } finally { startingFilm = false; }
 }
 let opening = Promise.resolve();
 async function bring(names) {
