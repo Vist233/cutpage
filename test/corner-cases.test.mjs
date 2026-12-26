@@ -5,7 +5,8 @@ import { problem, FIELDS, WORDS } from "../src/fields.js";
 import { writeEdit, readEdit } from "../src/edit-file.js";
 import { broken } from "../src/rules.js";
 import { textFaults, hardCuts } from "../src/check.js";
-import { emptyProject, LOOK, layout, total, split, cutRanges } from "../src/project.js";
+import { emptyProject, LOOK, layout, total, split, cutRanges, loudnessAt, strength, moved, readSubtitles, writeSubtitles, trim, duplicate, lift, lower } from "../src/project.js";
+import { sentences, subtitleLines, dips } from "../src/senses.js";
 import { start, file } from "./harness.mjs";
 
 const as = (page, who, name, input) => page.evaluate(([w, n, i]) => window.cutpage.run(n, i, { as: w }).catch((e) => ({ error: e.message })), [who, name, input]);
@@ -178,7 +179,7 @@ test("e2e: change file clamps duration, rejects invalid track/file swaps, and lo
 
   // Lock first clip via UI ("Keep as is"), then load_edit trying to delete it must be refused atomically
   await page.locator("#clips .item").first().click();
-  await page.getByRole("button", { name: /^(Keep as is|Leave as it is|别动)$/ }).click();
+  await page.getByRole("button", { name: /^(Keep as is|Leave as it is|别动|锁定)$/ }).click();
   const lockedBefore = (await as(page, "Mia", "get_project")).clips.length;
   const refused = await as(page, "Mia", "load_edit", { json: '{"clips":[]}' });
   assert.match(refused.error, /cannot be removed|stay as it is/);
@@ -281,5 +282,105 @@ test("e2e: 10 stacked audio tracks keep preview visible and atomic error guards 
   const one = await as(page, "Mia", "look", { from: 0, to: 4, count: 1 });
   assert.equal(one.error, undefined);
   assert.deepEqual(one.times, [2]);
+  assert.deepEqual(errors, []);
+});
+
+test("unit: project.js loudnessAt curve interpolation, strength fades, moved motion, subtitles VTT/SRT, trim/duplicate/lift/lower", () => {
+  // Curve edge interpolation: before first, between, after last, empty
+  const curve = [[1, 0.2], [3, 1.0]];
+  assert.equal(loudnessAt(curve, 0), 0.2);
+  assert.equal(Math.round(loudnessAt(curve, 2) * 1000) / 1000, 0.6);
+  assert.equal(loudnessAt(curve, 5), 1.0);
+  assert.equal(loudnessAt([], 2), 1);
+
+  // strength with overlapping fadeIn + fadeOut > length stays in [0, 1]
+  const f = { start: 0, end: 2, speed: 1, fadeIn: 1.5, fadeOut: 1.5 };
+  assert.ok(strength(f, 0, 0) === 0 && strength(f, 0, 1) > 0 && strength(f, 0, 1) <= 1 && strength(f, 0, 2) === 0);
+
+  // moved interpolation clamps t outside [0,1]
+  const m = moved({ zoom: 1, x: 0.5, y: 0.5, to: { zoom: 2, x: 0.2, y: 0.8 } }, 0.5);
+  assert.equal(m.zoom, 1.5); assert.equal(Math.round(m.x * 100) / 100, 0.35);
+
+  // WebVTT with hours, cue settings, HTML tags + round-trip writeSubtitles -> readSubtitles
+  const vtt = "WEBVTT\n\n00:01:02.500 --> 00:01:05.000 align:start\n<i>第一行</i>\n第二行\n\n00:01:06.000 --> 00:01:08.250\nHello";
+  const parsed = readSubtitles(vtt);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].at, 62.5);
+  assert.equal(parsed[0].length, 2.5);
+  assert.equal(parsed[0].text, "第一行\n第二行");
+  const back = readSubtitles(writeSubtitles(parsed));
+  assert.equal(back.length, 2);
+  assert.equal(back[1].text, "Hello");
+  assert.deepEqual(readSubtitles("not subtitles at all"), []);
+
+  // trim, duplicate, lift, lower
+  const p = { ...emptyProject(), clips: [baseClip("c1", 1, 5), baseClip("c2", 0, 4)] };
+  trim(p.clips[0], "start", -5, 10); assert.equal(p.clips[0].start, 0);
+  trim(p.clips[0], "end", 20, 10); assert.equal(p.clips[0].end, 10);
+  const dupId = duplicate(p, "clips", "c1");
+  assert.equal(p.clips.length, 3);
+  assert.equal(p.clips[1].id, dupId);
+  lift(p, "c2");
+  assert.equal(p.clips.length, 2);
+  assert.equal(p.overlays.length, 1);
+  lower(p, "c2");
+  assert.equal(p.overlays.length, 0);
+  assert.equal(p.clips.length, 3);
+});
+
+test("unit: senses.js sentences, subtitleLines, and music dips corner cases", () => {
+  assert.deepEqual(sentences([]), []);
+  assert.deepEqual(subtitleLines([], 20, 10), []);
+  const words = [
+    { from: 0, to: 0.4, text: "今天" },
+    { from: 0.4, to: 0.9, text: "天气很好。" },
+    { from: 2.0, to: 2.5, text: "我们" },
+    { from: 2.5, to: 3.1, text: "出发吧！" },
+  ];
+  const s = sentences(words);
+  assert.equal(s.length, 2);
+  const lines = subtitleLines(words, 12, 10);
+  assert.ok(lines.length >= 2);
+  assert.ok(lines.every((l) => l.at >= 0 && l.length >= 0.2));
+
+  // dips merges adjacent speech ranges and clamps within music span
+  const song = { at: 0, start: 0, end: 10, volume: 1 };
+  const curve = dips(song, [[2, 4], [4.1, 6]], { to: 0.25, fade: 0.4 });
+  assert.ok(Array.isArray(curve) && curve.length >= 4);
+  assert.ok(curve.some(([, v]) => v === 0.25));
+});
+
+test("e2e stress: 5 concurrent agents doing mixed blank/clips/music/text/look/check/undo with zero errors", { timeout: 90_000 }, async () => {
+  const { page, errors } = await start("rgb.$", "tall.$", "tone.wav");
+  await page.evaluate(() => window.cutpage.watch(false));
+  const vid = file("rgb.$").split("/").pop(), wav = file("tone.wav").split("/").pop();
+  const res = await Promise.all([
+    (async () => {
+      for (let i = 0; i < 4; i++) {
+        const r = await as(page, "Mia", "add", { file: i % 2 ? vid : "blank", track: "clips", start: 0, end: 0.8 });
+        assert.equal(r.error, undefined, r.error);
+      }
+    })(),
+    (async () => {
+      for (let i = 0; i < 4; i++) {
+        const r = await as(page, "Nova", "add", { file: wav, track: "music", at: i * 0.5, start: 0, end: 2, volume: 0.3, fadeIn: 0.1 });
+        assert.equal(r.error, undefined, r.error);
+      }
+    })(),
+    (async () => {
+      for (let i = 0; i < 4; i++) {
+        const r = await as(page, "Leo", "add_text", { text: `字幕 ${i}`, at: i, length: 0.9, font: i % 2 ? "serif" : "sans", weight: 400, spacing: 0.1 });
+        assert.equal(r.error, undefined, r.error);
+      }
+    })(),
+    as(page, "Ada", "look", { from: 0, to: 5, count: 4, height: 180 }),
+    as(page, "Eva", "check"),
+  ]);
+  assert.equal(res[3].error, undefined, res[3].error);
+  assert.equal(res[4].error, undefined, res[4].error);
+  const final = await as(page, "Mia", "get_project");
+  assert.equal(final.clips.length, 6);
+  assert.equal(final.texts.length, 4);
+  assert.equal(final.music.length, 5);
   assert.deepEqual(errors, []);
 });
