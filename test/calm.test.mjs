@@ -20,7 +20,8 @@ test("looking and checking hold up nobody's changes", async () => {
 test("agents change the edit while the person watches it: playback, choice, scrolling and folds stay", async () => {
   const { page, errors } = await start("rgb.$", "tall.$"); await page.locator("#clips .item").first().click({ position: { x: 30, y: 30 } }); await page.locator("#zoom").evaluate((e) => { e.value = 60; e.dispatchEvent(new Event("input", { bubbles: true })); }); await page.evaluate(() => { document.querySelector("#scroll").scrollLeft = 20; }); await seek(page, 0.5).catch(() => {}); await page.locator("#play").click(); await page.waitForTimeout(400);
   const before = await view(page), seen = []; const watch = setInterval(async () => { try { seen.push(await view(page)); } catch { /* the page is gone */ } }, 120);
-  await as(page, "Mia", "add_text", { text: "one", at: 6.5, length: 1 }); const { clips } = await edit(page); await as(page, "Leo", "split", { time: 8 }); await as(page, "Ada", "change", { id: clips[1].id, speed: 1.5 }); await as(page, "Tom", "add", { file: file("rgb.$").split("/").pop(), track: "clips" }); clearInterval(watch); const last = await view(page);
+  await as(page, "Mia", "add_text", { text: "one", at: 6.5, length: 1 }); const { clips } = await edit(page); await as(page, "Leo", "split", { time: 8 }); await as(page, "Ada", "change", { id: clips[1].id, speed: 1.5 }); await as(page, "Tom", "add", { file: file("rgb.$").split("/").pop(), track: "clips" });
+  await page.waitForTimeout(1000); clearInterval(watch); const last = await view(page);
   for (const v of [...seen, last]) assert.deepEqual([v.playing, v.chosen, v.dialog, v.unfolded], [before.playing, before.chosen, false, before.unfolded], JSON.stringify(v));
   assert.ok(seen.length > 5 && Number(last.time.split(":")[1]) > Number(before.time.split(":")[1])); await page.locator("#play").click(); assert.equal((await edit(page)).clips.length, 4); assert.deepEqual(errors, []);
 });
