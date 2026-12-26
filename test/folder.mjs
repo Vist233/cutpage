@@ -23,8 +23,8 @@ after(async () => { await browser?.close(); for (const place of [source, ...plac
 function newFolder(...names) { const place = mkdtempSync(join(tmpdir(), "my video-")); for (const n of names) copyFileSync(join(source, n), join(place, n)); places.push(place); return place; }
 // Chrome's own question stands outside the page. It ignores an answer that comes less than about half a second after the last click or key, and it starts on "Cancel":
 // so one click on its right button, seldom; the second round tries the keys. When the question is lost, the caller may offer the folder again.
-async function allow(page, again) {
-  const taken = () => page.locator("#folder").isDisabled(), key = (...a) => execFileSync("xdotool", a, { encoding: "utf8" }).trim();
+async function allow(page, again, taken = () => page.locator("#folder").isDisabled()) {
+  const key = (...a) => execFileSync("xdotool", a, { encoding: "utf8" }).trim();
   const click = () => { const front = key("getactivewindow"), width = Number(/WIDTH=(\d+)/.exec(key("getwindowgeometry", "--shell", front))[1]); key("mousemove", "--window", front, String(Math.round(width / 2) + 190), "186", "click", "1"); };
   for (let round = 0; round < 3; round++) {
     if (round) { lost(); await page.bringToFront(); if (again) await again(); }
@@ -45,7 +45,11 @@ async function visit(t) {
   page.on("pageerror", (e) => errors.push(String(e))); page.on("console", (m) => { if (["warning", "error"].includes(m.type()) && !m.text().includes("willReadFrequently")) errors.push(m.text()); });
   await page.goto(pathToFileURL("cutpage.html").href); return { page, errors, context };
 }
-async function drop(page, place) { const cdp = await page.context().newCDPSession(page), data = { items: [], files: [place], dragOperationsMask: 1 }; for (const type of ["dragEnter", "dragOver", "drop"]) await cdp.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data }); }
+// Like a hand: over the page until it shows that it takes the folder. Dropped at once on a slow computer, the browser opens the folder in a tab of its own.
+async function drop(page, place) {
+  const cdp = await page.context().newCDPSession(page), data = { items: [], files: [place], dragOperationsMask: 1 }, send = (type) => cdp.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data });
+  await send("dragEnter"); await until(async () => { await send("dragOver"); return page.evaluate(() => document.body.classList.contains("over")); }); await send("dragOver"); await send("drop");
+}
 async function open(t, place) { const v = await visit(t); await drop(v.page, place); await allow(v.page, async () => { await v.page.keyboard.press("Escape"); await drop(v.page, place); }); await v.page.evaluate(() => cutpage.watch(false)); await until(() => existsSync(join(place, "cutpage.json"))); return { ...v, place, ...hands(place) }; }
 async function until(what, ms = 8000) { const end = Date.now() + ms; let last; while (Date.now() < end) { try { if (last = await what()) return last; } catch (e) { last = e; } await wait(50); } assert.fail(`it did not happen: ${what} ${last}`); }
 // What an agent can do with files alone.
@@ -127,7 +131,7 @@ test("opened again after a reload", async (t) => {
  
 });
 test("an edit that cannot be read is not overwritten", async (t) => {
-  const place = newFolder("rgb.mp4"), text = '{"clips":[{"file":"lost.mp4","start":0,"end":1}]}'; writeFileSync(join(place, "cutpage.json"), text); const { page } = await visit(t); await drop(page, place); await wait(900); execFileSync("xdotool", ["key", "--delay", "150", "Tab", "Return"]); await page.locator("#message", { hasText: 'no file "lost.mp4"' }).waitFor(); await wait(1500); assert.equal(readFileSync(join(place, "cutpage.json"), "utf8"), text); assert.equal(await page.locator("#folder").isDisabled(), false);
+  const place = newFolder("rgb.mp4"), text = '{"clips":[{"file":"lost.mp4","start":0,"end":1}]}'; writeFileSync(join(place, "cutpage.json"), text); const { page } = await visit(t); await drop(page, place); await allow(page, () => drop(page, place), () => page.locator("#message", { hasText: 'no file "lost.mp4"' }).isVisible()); await wait(1500); assert.equal(readFileSync(join(place, "cutpage.json"), "utf8"), text); assert.equal(await page.locator("#folder").isDisabled(), false);
 });
 
 // A real AI that has a shell in the folder, eyes for pictures, and HOW.md; nothing else. It runs only when asked for, on a machine that may be thrown away, because the model's commands are executed:
@@ -173,9 +177,10 @@ test("a new file, an outside edit and a closed folder come between nobody's word
 });
 
 test("an outside edit without rev does not overwrite what the person types meanwhile, and never reaches another folder", async (t) => {
-  const { page, errors, at, problem } = await open(t, newFolder("rgb.mp4")); await page.click("#wish"); await page.keyboard.type("my own ", { delay: 60 }); await wait(1300);
+  const { page, errors, at, edit, problem } = await open(t, newFolder("rgb.mp4")); await page.click("#wish"); await page.keyboard.type("my own ", { delay: 60 }); await wait(1300);
   const typing = page.keyboard.type("wish for this film, typed without a pause", { delay: 90 }); await wait(500); writeFileSync(at("cutpage.json"), JSON.stringify({ ratio: "1:1", wish: "agent", notes: [], clips: [], overlays: [], texts: [], music: [] })); await typing; await until(problem, 12_000);
   const p = await page.evaluate(() => cutpage.run("get_project")); assert.deepEqual([p.wish, p.ratio], ["my own wish for this film, typed without a pause", "16:9"]);
+  await until(() => edit().wish === p.wish); // like an agent: write again only when the page's own version is back in the file
   // The first folder is read slowly while the person closes it and opens another.
   const other = newFolder("rgb.mp4"); await page.evaluate(() => { const { text } = Blob.prototype; window.late = 0; Blob.prototype.text = async function () { const words = await text.call(this); if (words.includes("from the first")) { window.late++; await new Promise((r) => setTimeout(r, 2500)); } return words; }; });
   writeFileSync(at("cutpage.json"), JSON.stringify({ ratio: "1:1", wish: "from the first", notes: [], clips: [], overlays: [], texts: [], music: [] })); await page.waitForFunction(() => window.late); await page.click("#fresh"); await until(async () => !(await page.locator(".file").count())); await drop(page, other); await allow(page); await wait(4000); const q = await page.evaluate(() => cutpage.run("get_project")); assert.deepEqual([q.wish ?? "", q.ratio], ["", "16:9"]); assert.deepEqual(errors, []);

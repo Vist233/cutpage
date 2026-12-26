@@ -28,7 +28,7 @@ jobs:
       - if: matrix.browser == 'chrome'
         run: sudo apt-get install -y xvfb openbox xdotool scrot && npm run test:folder
       - if: always() && matrix.browser == 'chrome'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: lost-questions
           path: lost
