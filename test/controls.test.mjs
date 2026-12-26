@@ -18,9 +18,9 @@ async function ready(page, state) {
   await page.evaluate(() => { for (const d of document.querySelectorAll("#side details")) d.open = true; });
 }
 for (const locale of ["en-US", "zh-CN"]) test(`every control has a name and does something without breaking the page, ${locale}`, { timeout: 200_000 }, async () => {
-  const context = await newContext({ locale }); let pressed = 0;
-  for (const state of Object.keys(STATES)) {
-    const { page, errors } = await visit(context); page.on("filechooser", () => {}); await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; }); await ready(page, state); const all = await controls(page); assert.ok(all.length > (state === "blank" ? 2 : 15), `${state}: ${all.length}`);
+  let pressed = 0;
+  for (const state of Object.keys(STATES)) { // each in a profile of its own: otherwise the next page may still find the edit of the last one
+    const { page, errors } = await visit(await newContext({ locale })); page.on("filechooser", () => {}); await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; }); await ready(page, state); const all = await controls(page); assert.ok(all.length > (state === "blank" ? 2 : 15), `${state}: ${all.length}`);
     for (const c of all) assert.ok(c.name, `${state}: a ${c.tag} ${c.id} without a name`);
     for (const c of all) {
       if (FAR.has(c.id)) continue;
@@ -29,7 +29,7 @@ for (const locale of ["en-US", "zh-CN"]) test(`every control has a name and does
       if (state !== "blank" && !(await page.evaluate(() => document.querySelectorAll(".item").length))) await page.evaluate(() => document.querySelector("#undo").click());
       assert.deepEqual(errors, [], `${state}: after ${c.name}`);
     }
-    if (state !== "blank") { const p = await page.evaluate(() => window.cutpage.run("get_project")); assert.ok(Number.isFinite(p.length), `${state}: ${p.length}`); } await page.evaluate(() => { indexedDB.deleteDatabase("cutpage"); }); await page.close({ runBeforeUnload: false });
+    if (state !== "blank") { const p = await page.evaluate(() => window.cutpage.run("get_project")); assert.ok(Number.isFinite(p.length), `${state}: ${p.length}`); } await page.context().close();
   }
   console.log(`# ${locale}: ${pressed} controls pressed`); assert.ok(pressed > 90, `only ${pressed}`);
 });
