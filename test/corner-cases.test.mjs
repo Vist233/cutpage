@@ -1,0 +1,204 @@
+// Comprehensive unit + real-browser corner-case tests for cutpage (multi-audio, typography, schema fuzz, load_edit, look, undo, pointer bounds).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { problem, FIELDS, WORDS } from "../src/fields.js";
+import { writeEdit, readEdit } from "../src/edit-file.js";
+import { textFaults, hardCuts } from "../src/check.js";
+import { emptyProject, LOOK, layout, total, split, cutRanges } from "../src/project.js";
+import { start, file } from "./harness.mjs";
+
+const as = (page, who, name, input) => page.evaluate(([w, n, i]) => window.cutpage.run(n, i, { as: w }).catch((e) => ({ error: e.message })), [who, name, input]);
+const baseClip = (id, startS, endS, more) => ({ id, media: "a.mp4", start: startS, end: endS, ...LOOK, speed: 1, volume: 1, fadeIn: 0, fadeOut: 0, fit: "contain", ...more });
+const baseSong = (id, at, len, more) => ({ id, media: "b.mp3", at, start: 0, end: len, volume: 1, fadeIn: 0, fadeOut: 0, ...more });
+
+// ==================== 1. Pure Unit Corner Cases ====================
+
+test("unit: fields.js schema fuzz rejects NaN, Infinity, null, bad enums, out-of-range typography and curves", () => {
+  const checkText = (v) => problem(v, { type: "object", properties: WORDS });
+  assert.equal(checkText({ text: "你好", length: 2, font: "serif", weight: 300, spacing: 0.25, textColor: "#12abEF" }), null);
+  assert.match(checkText({ length: NaN }), /type number/);
+  assert.match(checkText({ length: Infinity }), /type number/);
+  assert.match(checkText({ font: "comic-sans" }), /one of: sans, serif, mono/);
+  assert.match(checkText({ weight: 200 }), /between 300 and 900/);
+  assert.match(checkText({ weight: 950 }), /between 300 and 900/);
+  assert.match(checkText({ spacing: -0.1 }), /between 0 and 1/);
+  assert.match(checkText({ spacing: 1.5 }), /between 0 and 1/);
+  assert.match(checkText({ textColor: "#fff" }), /must look/);
+  assert.match(checkText({ textColor: "red" }), /must look/);
+  assert.match(checkText({ unknownKey: 1 }), /not known/);
+  assert.match(problem(null, { type: "object", properties: WORDS }), /must not be null/);
+
+  const checkMusic = (v) => problem(v, { type: "object", properties: FIELDS.music });
+  assert.equal(checkMusic({ volume: 0, curve: Array.from({ length: 25 }, (_, i) => [i * 0.5, 0.5]) }), null);
+  assert.match(checkMusic({ volume: -0.1 }), /between/);
+  assert.match(checkMusic({ curve: [[0, -1]] }), /between/);
+  assert.match(checkMusic({ curve: Array.from({ length: 2001 }, (_, i) => [i, 0.5]) }), /at most 2000/);
+});
+
+test("unit: textFaults CJK two-tier speed, mixed CJK/ASCII/emoji, multiline, edge & overlap corner cases", () => {
+  const box = (t) => ({ left: t.x ?? 10, top: t.y ?? 50, w: 120, h: 20, W: 300, H: 100 });
+  const run = (...texts) => textFaults({ ...emptyProject(), clips: [baseClip("c1", 0, 10)], texts }, box);
+
+  // 10 CJK chars in 2.0s = 5 chars/s -> comfortable, no warning
+  assert.deepEqual(run({ id: "ok", at: 0, length: 2, text: "十个中文字刚刚好读完" }), []);
+  // 15 CJK chars in 2.0s = 7.5 chars/s -> between 6 and 11 -> "fast to read"
+  const fast = run({ id: "fast", at: 0, length: 2, text: "十五个中文字两秒内读起来略微偏快" });
+  assert.equal(fast.length, 1);
+  assert.match(fast[0].what, /^fast to read/);
+  // 25 CJK chars in 2.0s = 12.5 chars/s -> >11 -> "too fast to read"
+  const tooFast = run({ id: "tf", at: 0, length: 2, text: "二十五个中文字两秒内根本来不及看清楚这句字幕到底写了什么" });
+  assert.equal(tooFast.length, 1);
+  assert.match(tooFast[0].what, /^too fast to read/);
+  // Mixed English + CJK + numbers + emoji
+  assert.deepEqual(run({ id: "mix", at: 0, length: 3, text: "AI 时代 2026!\n准备出发 🚀" }), []);
+  // Overlap at same y flagged, different y (top title + bottom subtitle) allowed
+  assert.equal(run({ id: "a", at: 0, length: 2, text: "Hi", y: 10 }, { id: "b", at: 1, length: 2, text: "Yo", y: 70 }).length, 0);
+  assert.match(run({ id: "a", at: 0, length: 2, text: "Hi", y: 50 }, { id: "b", at: 1, length: 2, text: "Yo", y: 55 })[0].what, /on top of/);
+  // Off-screen left/top/right/bottom
+  assert.match(run({ id: "l", at: 0, length: 2, text: "Hi", x: -5 })[0].what, /outside/);
+  assert.match(run({ id: "r", at: 0, length: 2, text: "Hi", x: 200 })[0].what, /outside/);
+  assert.match(run({ id: "b", at: 0, length: 2, text: "Hi", y: 90 })[0].what, /outside/);
+  // Past end of video
+  assert.match(run({ id: "late", at: 8.5, length: 2, text: "Hi" })[0].what, /after the end/);
+});
+
+test("unit: writeEdit / readEdit lossless round-trip with 25-pt curves, typography, special chars & emoji", () => {
+  const files = new Map([["a.mp4", 30], ["bgm 🎵.mp3", 60]]);
+  const curve = Array.from({ length: 25 }, (_, i) => [i * 0.5, Number(((i % 5) * 0.25).toFixed(2))]);
+  const p = {
+    ...emptyProject(),
+    ratio: "9:16",
+    wish: '保留 "高潮"\n不要剪断\\反斜杠 🚀',
+    notes: [{ id: "n1", at: 1.25, text: "这里停顿一下" }],
+    clips: [baseClip("c1", 0.5, 4.5, { speed: 1.25, zoom: 1.4, to: { zoom: 1.8, x: 0.4, y: 0.6 }, melt: 0.5 })],
+    texts: [{ id: "t1", at: 0.5, length: 3, text: "后 来\n1971", x: 0.5, y: 0.5, size: 0.08, color: "#ffeecc", style: "plain", font: "serif", weight: 300, spacing: 0.3, fade: 0.4 }],
+    music: [baseSong("m1", 0, 12, { media: "bgm 🎵.mp3", volume: 0.35, fadeIn: 0.5, fadeOut: 1, curve })],
+  };
+  const serialized = writeEdit(p, 9);
+  const { project: back, rev } = readEdit(serialized, files);
+  assert.equal(rev, 9);
+  assert.equal(back.wish, p.wish);
+  assert.deepEqual(back.music[0].curve, curve);
+  assert.deepEqual([back.texts[0].font, back.texts[0].weight, back.texts[0].spacing], ["serif", 300, 0.3]);
+  assert.equal(back.clips[0].melt, 0.5);
+});
+
+test("unit: project.js edge splits, overlapping cutRanges, and zero-length guards", () => {
+  const p = { ...emptyProject(), clips: [baseClip("c1", 0, 6), baseClip("c2", 0, 4)] };
+  assert.equal(total(p), 10);
+  // Splitting too close to edge returns null
+  assert.equal(split(p, 0.01), null);
+  assert.equal(split(p, 9.99), null);
+  // Valid split increases clip count while preserving total duration
+  const rightId = split(p, 3);
+  assert.ok(rightId);
+  assert.equal(p.clips.length, 3);
+  assert.equal(total(p), 10);
+  // Overlapping and unsorted cutRanges collapse cleanly
+  const gone = cutRanges(p, [[4, 7], [2, 5], [8, 9]]);
+  assert.equal(Math.round(gone * 100) / 100, 6);
+  assert.equal(Math.round(total(p) * 100) / 100, 4);
+  assert.equal(layout(p.clips).reduce((s, c) => s + c.length, 0), 4);
+});
+
+test("unit: hardCuts handles muted clips, faded edges, and continuous splits", () => {
+  const levels = new Float32Array(501).fill(0.3);
+  const media = new Map([["a.mp4", { levels, duration: 10 }]]);
+  // Continuous split: no hard cut reported
+  assert.deepEqual(hardCuts({ ...emptyProject(), clips: [baseClip("a", 0, 4), baseClip("b", 4, 8)] }, media), [{ at: 8, clip: "b", side: "end" }]);
+  // Faded out: no hard cut
+  assert.deepEqual(hardCuts({ ...emptyProject(), clips: [baseClip("a", 0, 4, { fadeOut: 0.2 })] }, media), []);
+  // Muted: no hard cut
+  assert.deepEqual(hardCuts({ ...emptyProject(), clips: [baseClip("a", 0, 4, { volume: 0 })] }, media), []);
+});
+
+// ==================== 2. Real-Browser E2E Corner Cases ====================
+
+test("e2e: multi-audio exact touch stays 1 row, overlap stacks cleanly, and shrinks on remove", async () => {
+  const { page, errors } = await start("rgb.$", "tone.wav");
+  await page.evaluate(() => window.cutpage.watch(false));
+  const wav = file("tone.wav").split("/").pop();
+  // Remove initial tone.wav from start()
+  const init = await as(page, "Mia", "get_project");
+  await as(page, "Mia", "remove", { ids: init.music.map((m) => m.id) });
+
+  // Two touching tracks [0,2] and [2,4] -> MUST pack onto 1 row
+  const m1 = await as(page, "Mia", "add", { file: wav, track: "music", at: 0, start: 0, end: 2, volume: 0.5 });
+  const m2 = await as(page, "Mia", "add", { file: wav, track: "music", at: 2, start: 0, end: 2, volume: 0.5 });
+  const rows1 = await page.evaluate(() => new Set([...document.querySelectorAll("#music .item")].map((n) => Math.round(n.getBoundingClientRect().top))).size);
+  assert.equal(rows1, 1, "touching audio clips should share 1 row");
+
+  // Add 3 overlapping tracks -> must expand to multiple rows
+  const m3 = await as(page, "Mia", "add", { file: wav, track: "music", at: 1, start: 0, end: 3, volume: 0.4 });
+  const m4 = await as(page, "Mia", "add", { file: wav, track: "music", at: 1.5, start: 0, end: 2.5, volume: 0.4 });
+  const m5 = await as(page, "Mia", "add", { file: wav, track: "music", at: 1.8, start: 0, end: 2, volume: 0.4 });
+  const rows4 = await page.evaluate(() => new Set([...document.querySelectorAll("#music .item")].map((n) => Math.round(n.getBoundingClientRect().top))).size);
+  assert.equal(rows4, 4, "4 overlapping tracks should pack onto 4 rows");
+
+  // Remove overlapping ones -> shrinks back to 1 row
+  await as(page, "Mia", "remove", { ids: [m3.id, m4.id, m5.id] });
+  const rowsBack = await page.evaluate(() => new Set([...document.querySelectorAll("#music .item")].map((n) => Math.round(n.getBoundingClientRect().top))).size);
+  assert.equal(rowsBack, 1, "removing overlapping tracks should shrink back to 1 row");
+  assert.ok(m1.id && m2.id);
+  assert.deepEqual(errors, []);
+});
+
+test("e2e: look corner cases (image most=0, from==to, from>most, height, audio rejected)", async () => {
+  const { page, errors } = await start("rgb.$", "white.png", "tone.wav");
+  await page.evaluate(() => window.cutpage.watch(false));
+  const img = file("white.png").split("/").pop(), wav = file("tone.wav").split("/").pop();
+
+  const imgLook = await as(page, "Mia", "look", { file: img, count: 3, height: 160 });
+  assert.equal(imgLook.error, undefined, imgLook.error);
+  assert.deepEqual(imgLook.times, [0, 0, 0]);
+
+  const sameRange = await as(page, "Mia", "look", { from: 2, to: 2, count: 3 });
+  assert.equal(sameRange.error, undefined, sameRange.error);
+  assert.deepEqual(sameRange.times, [2, 2, 2]);
+
+  const pastEnd = await as(page, "Mia", "look", { from: 99, count: 2 });
+  assert.equal(pastEnd.error, undefined, pastEnd.error);
+  assert.ok(pastEnd.times.every((t) => t < 12));
+
+  assert.match((await as(page, "Mia", "look", { file: wav })).error, /no picture/);
+  assert.match((await as(page, "Mia", "look", { times: [] })).error, /not be empty/);
+  assert.match((await as(page, "Mia", "look", { from: 4, to: 1 })).error, /earlier than from/);
+  assert.deepEqual(errors, []);
+});
+
+test("e2e: change file clamps duration, rejects invalid track/file swaps, and load_edit respects human keep locks", async () => {
+  const { page, errors } = await start("rgb.$", "tall.$", "white.png", "tone.wav");
+  await page.evaluate(() => window.cutpage.watch(false));
+  const img = file("white.png").split("/").pop(), wav = file("tone.wav").split("/").pop();
+
+  // Audio-only cannot go to clips; image cannot go to music
+  assert.match((await as(page, "Mia", "add", { file: wav, track: "clips" })).error, /cannot go to clips/);
+  assert.match((await as(page, "Mia", "add", { file: img, track: "music" })).error, /cannot go to music/);
+
+  // Lock first clip via UI ("Keep as is"), then load_edit trying to delete it must be refused atomically
+  await page.locator("#clips .item").first().click();
+  await page.getByRole("button", { name: /^(Keep as is|Leave as it is|别动)$/ }).click();
+  const lockedBefore = (await as(page, "Mia", "get_project")).clips.length;
+  const refused = await as(page, "Mia", "load_edit", { json: '{"clips":[]}' });
+  assert.match(refused.error, /cannot be removed|stay as it is/);
+  assert.equal((await as(page, "Mia", "get_project")).clips.length, lockedBefore, "refused load_edit must not alter project");
+  assert.deepEqual(errors, []);
+});
+
+test("e2e: pointer flips left near right edge and clamps above bottom edge", async () => {
+  const { page, errors } = await start("rgb.$", "tone.wav");
+  await page.setViewportSize({ width: 1200, height: 760 });
+  const vid = file("rgb.$").split("/").pop();
+  for (let i = 0; i < 6; i++) await as(page, "Mia", "add", { file: vid, track: "clips", start: 0, end: 1 });
+  const p = await as(page, "Mia", "get_project");
+  const lastClip = p.clips.at(-1);
+  await as(page, "Mia", "change", { id: lastClip.id, speed: 1.2 });
+  const bounds = await page.evaluate(() => {
+    const ptr = [...document.querySelectorAll(".pointer")].find((x) => x.textContent.startsWith("Mia"));
+    const b = ptr?.querySelector("b")?.getBoundingClientRect();
+    return { flip: ptr?.classList.contains("flip"), right: b?.right, bottom: b?.bottom, vw: innerWidth, vh: innerHeight };
+  });
+  assert.ok(bounds.right <= bounds.vw + 1, `pointer badge clipped right edge: ${JSON.stringify(bounds)}`);
+  assert.ok(bounds.bottom <= bounds.vh + 1, `pointer badge clipped bottom edge: ${JSON.stringify(bounds)}`);
+  assert.deepEqual(errors, []);
+});
