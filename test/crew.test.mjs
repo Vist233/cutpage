@@ -71,3 +71,29 @@ test("after stop and go on, the pointers of the steps that still run or wait com
   await page.locator("#agent button").click(); assert.deepEqual([await pointer(page, "Mia"), await pointer(page, "Leo")], [false, false]); await page.locator("#agent button").click(); assert.deepEqual([await pointer(page, "Mia"), await pointer(page, "Leo")], [true, true]); assert.ok(await page.locator("#agent").isVisible());
   await page.evaluate(() => { window.go(); return window.work; }); await page.waitForTimeout(5000); assert.ok(await pointer(page, "Leo")); await page.waitForTimeout(1800); assert.ok(!(await pointer(page, "Leo"))); assert.ok(await page.locator("#agent").isHidden()); assert.deepEqual(errors, []);
 });
+
+test("restrained pointer: ripple & highlight on edit, calm resting after 1.6s, hides at 6s", { timeout: 30_000 }, async () => {
+  const { page, errors } = await start("rgb.$");
+  const { clips } = await as(page, "", "get_project");
+  await as(page, "Mia", "change", { id: clips[0].id, speed: 1.2 });
+  const active = await page.evaluate(() => {
+    const p = [...document.querySelectorAll(".pointer")].find((x) => x.textContent.startsWith("Mia"));
+    return { hidden: p?.hidden, text: p?.querySelector("b")?.textContent, hasRipple: Boolean(p?.querySelector(".ripple")), resting: p?.classList.contains("resting"), targeted: Boolean(document.querySelector(".item.targeted")) };
+  });
+  assert.equal(active.hidden, false);
+  assert.equal(active.hasRipple, true);
+  assert.equal(active.resting, false);
+  assert.equal(active.targeted, true);
+  assert.match(active.text, /^Mia · /);
+  await page.waitForTimeout(2000);
+  const calm = await page.evaluate(() => {
+    const p = [...document.querySelectorAll(".pointer")].find((x) => x.textContent.startsWith("Mia"));
+    return { hidden: p?.hidden, resting: p?.classList.contains("resting"), text: p?.querySelector("b")?.textContent };
+  });
+  assert.equal(calm.hidden, false);
+  assert.equal(calm.resting, true);
+  assert.equal(calm.text, "Mia");
+  await page.waitForTimeout(4500);
+  assert.equal(await pointer(page, "Mia"), false);
+  assert.deepEqual(errors, []);
+});

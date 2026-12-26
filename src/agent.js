@@ -169,7 +169,7 @@ export function offerTools(editor) {
       } },
     { name: "cut_silences", description: "Finds the pauses in the clips and removes them. Use listen first to see what would go.", input: { quiet: number("decibels below the loud parts; 30 is usual", [15, 45]), shortest: number("shortest pause to cut, seconds", [0.2, 10]), margin: number("seconds kept around speech", [0, 0.5]) }, aim: () => $("silence"),
       before: () => { fresh(); return editor.listened(); }, run: ({ quiet = 30, shortest = 0.5, margin = 0.12 }) => { fresh(); const sum = editor.cutPauses({ quiet, shortest, margin }); return after({ pauses: sum.pauses, removedSeconds: round(sum.seconds) }); } },
-    { name: "split", description: "Cuts a clip in two at a time of the timeline. With an id it cuts that music or picture on top.", input: { time: seconds("where"), id }, need: ["time"], aim: ({ time, id: key }) => (key ? item(key) : clipUnder(time)), then: () => $("split"),
+    { name: "split", description: "Cuts a clip in two at a time of the timeline. With an id it cuts that music or picture on top.", input: { time: seconds("where"), id }, need: ["time"], aim: ({ time, id: key }) => (key ? item(key) : clipUnder(time)),
       run({ time, id: key }) {
         const track = key ? found(key).track : "clips"; let right;
         if (track === "texts") throw new Error("A text cannot be split.");
@@ -177,11 +177,11 @@ export function offerTools(editor) {
         if (!right) throw new Error("There is nothing to cut at that time, or it is too close to an edge.");
         return after({ rightPart: right });
       } },
-    { name: "move", description: "Changes the order of the clips.", input: { id, before: word("id of the clip it comes before; the end when missing") }, need: ["id"], aim: ({ id: key }) => item(key), then: ({ before }) => (before ? item(before) : $("clips").lastElementChild),
+    { name: "move", description: "Changes the order of the clips.", input: { id, before: word("id of the clip it comes before; the end when missing") }, need: ["id"], aim: ({ id: key }) => item(key),
       run({ id: key, before }) { for (const k of [key, before]) if (k && found(k).track !== "clips") throw new Error("Only clips have an order; change at for the others."); if (key !== before) editor.change((p) => reorder(p.clips, key, before ? p.clips.findIndex((c) => c.id === before) : p.clips.length)); return after({ order: editor.project().clips.map((c) => c.id) }); } },
-    { name: "copy", description: "Copies an item; the copy follows directly behind it.", input: { id }, need: ["id"], aim: ({ id: key }) => item(key), then: () => $("duplicate"), run({ id: key }) { const { track } = found(key); let copy; editor.change((p) => { copy = duplicate(p, track, key); }); return after({ id: copy }); } },
+    { name: "copy", description: "Copies an item; the copy follows directly behind it.", input: { id }, need: ["id"], aim: ({ id: key }) => item(key), run({ id: key }) { const { track } = found(key); let copy; editor.change((p) => { copy = duplicate(p, track, key); }); return after({ id: copy }); } },
     { name: "lay_on_top", description: "Takes a clip out of the row and lays it over the others at the same time (picture in picture).", input: { id }, need: ["id"], aim: ({ id: key }) => item(key), run({ id: key }) { if (found(key).track !== "clips" || editor.project().clips.length < 2) throw new Error("This needs a clip, and at least one other clip under it."); editor.change((p) => lift(p, key)); return after(); } },
-    { name: "remove", description: "Removes items from the timeline. The files stay open.", input: { ids: list("ids", id, 500) }, need: ["ids"], aim: ({ ids }) => ids[0] && item(ids[0]), then: () => $("remove"), run({ ids }) { ids.forEach(found); editor.change((p) => { for (const k of ids) remove(p, k); }); return after({ removed: ids.length }); } },
+    { name: "remove", description: "Removes items from the timeline. The files stay open.", input: { ids: list("ids", id, 500) }, need: ["ids"], aim: ({ ids }) => ids[0] && item(ids[0]), run({ ids }) { ids.forEach(found); editor.change((p) => { for (const k of ids) remove(p, k); }); return after({ removed: ids.length }); } },
     { name: "add_text", description: "Writes a text into the picture. y 0.85 is the usual place for subtitles.", input: { at: seconds("begin"), ...WORDS }, need: ["text", "at", "length"], aim: () => $("text"),
       run({ text, at, length, textColor = "#ffffff", ...look }) { fresh(); const key = newId(); editor.change((p) => { p.texts.push({ id: key, size: 0.075, style: "outline", x: 0.5, y: 0.85, ...look, text, at, length, color: textColor }); }); return after({ id: key }); } },
     { name: "add_subtitles", description: "Adds many texts at once from the words of an .srt or .vtt file, with times of the timeline.", input: { srt: word("the content of the file") }, need: ["srt"], aim: () => $("subtitles"),
@@ -209,13 +209,12 @@ export function offerTools(editor) {
       if (bad) throw new Error(bad);
       if (stopped) throw new Error("The person has stopped you. Ask them before you go on; they can press the button in the page to let you continue.");
       agents.add(who);
-      if (!tool.quiet) await pointer.goTo(tool.aim?.(input), name, who);
-      if (tool.then && !stopped) await pointer.goTo(tool.then(input), name, who);
+      if (!tool.quiet) await pointer.goTo(tool.aim?.(input), name, who, Boolean(tool.read));
       const go = () => { if (stopped) throw new Error("The person has stopped you."); };
       go();
       if (tool.read) return tool.heavy ? read(() => { go(); return tool.run(input, who); }) : tool.run(input, who);
       await tool.before?.(input);
-      return inTurn(async () => { await tool.before?.(input); await editor.handFree(); go(); return editor.step(name, () => tool.run(input, who), who); });
+      return inTurn(async () => { await tool.before?.(input); await editor.handFree(); go(); const res = editor.step(name, () => tool.run(input, who), who); const hit = res?.id ?? res?.rightPart ?? res?.item?.id ?? input.id; if (hit) pointer.mark(item(hit), who); return res; });
     }).finally(() => pointer.done(who));
     own.set(who, mine.catch(() => {}));
     return mine;
@@ -313,10 +312,10 @@ function showSheet(sheet) {
   sheet.id = "sheet"; sheet.onclick = () => sheet.remove(); document.body.append(sheet); setTimeout(() => sheet.remove(), SHEET_SECONDS * 1000);
 }
 
-const BESIDE = 30, GLIDE = 420, REST = 130, HIDE_AFTER = 6000; // milliseconds
-const COLORS = ["#ff5a3c", "#4aa3ff", "#35c47c", "#c08bff", "#ffb31a", "#ff7ab8"]; // each carries dark words
+const BESIDE = 28, MIN_MOVE = 24, GLIDE = 280, REST = 80, CALM_AFTER = 1600, HIDE_AFTER = 6000; // milliseconds
+const COLORS = ["#e5484d", "#2563eb", "#16a34a", "#7c3aed", "#d97706", "#db2777"]; // high-contrast jewel tones for white text
 function makePointer() {
-  const bar = document.createElement("div"), label = document.createElement("span"), button = document.createElement("button"), arrows = new Map();
+  const bar = document.createElement("div"), label = document.createElement("span"), button = document.createElement("button"), arrows = new Map(), marks = new WeakMap();
   bar.id = "agent"; bar.hidden = true; bar.role = "status"; bar.append(label, button); document.body.append(bar);
   let watched = !matchMedia("(prefers-reduced-motion: reduce)").matches, held = false;
   // `working`: a step waits or runs. The steps of one agent follow each other, so yes or no is enough. `timer`: it has ended, the pointer stays a little.
@@ -324,30 +323,64 @@ function makePointer() {
   const words = () => { const many = busy(); label.textContent = held ? t("agentHeld") : many > 1 ? `${many} ${t("agentsWork")}` : t("agentWorks"); button.textContent = t(held ? "agentGo" : "agentStop"); };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   function drawBar() { words(); bar.hidden = !held && !busy(); }
-  function rest(a) { clearTimeout(a.timer); a.timer = null; a.shown = false; a.node.hidden = true; drawBar(); }
+  function rest(a) { clearTimeout(a.timer); clearTimeout(a.calm); a.timer = a.calm = null; a.shown = false; a.at = null; a.node.classList.remove("resting", "rippling", "press"); a.node.hidden = true; drawBar(); }
+  function setBadge(badge, who, does) {
+    badge.textContent = "";
+    if (!who) { badge.textContent = does; return; }
+    badge.append(who);
+    if (does) { const act = document.createElement("span"); act.textContent = ` · ${does}`; badge.append(act); }
+  }
   function arrowOf(who) {
     if (!arrows.has(who)) {
-      const node = document.createElement("div"); node.className = "pointer"; node.hidden = true; node.ariaHidden = "true"; node.style.setProperty("--who", COLORS[arrows.size % COLORS.length]);
-      node.innerHTML = '<svg viewBox="0 0 24 24" width="26"><path d="M4 2l16 11-7 1.2L9.5 21z" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><b></b>';
-      document.body.append(node); arrows.set(who, { node, timer: null, working: false, shown: false });
+      const color = COLORS[arrows.size % COLORS.length], node = document.createElement("div");
+      node.className = "pointer"; node.hidden = true; node.ariaHidden = "true"; node.style.setProperty("--who", color);
+      node.innerHTML = '<span class="ripple"></span><svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M4.2 3.2L19.4 11.4C20.2 11.8 20.1 13 19.2 13.2L12.7 14.7L9.7 20.6C9.3 21.4 8.1 21.3 7.9 20.4L3.2 4.3C3 3.5 3.6 2.9 4.2 3.2Z" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><b></b>';
+      document.body.append(node); arrows.set(who, { node, color, timer: null, calm: null, working: false, shown: false, at: null });
     }
     return arrows.get(who);
   }
   return {
     watch(on) { watched = on; },
+    mark(node, who) {
+      if (!node || !watched || document.hidden) return;
+      const a = arrows.get(who);
+      if (!a) return;
+      clearTimeout(marks.get(node)); node.style.setProperty("--hi", a.color); node.classList.add("targeted");
+      marks.set(node, setTimeout(() => node.classList.remove("targeted"), 850));
+    },
     onStop(action) { button.onclick = () => { held = action(); for (const a of arrows.values()) if (!a.working) rest(a); else a.node.hidden = held || !a.shown; drawBar(); }; },
-    done(who) { const a = arrows.get(who); if (!a?.working) return; a.working = false; if (held) rest(a); else a.timer = setTimeout(() => rest(a), HIDE_AFTER); },
-    async goTo(target, what, who) {
-      const a = arrowOf(who), { node } = a; clearTimeout(a.timer); a.timer = null; a.working = true; drawBar();
+    done(who) {
+      const a = arrows.get(who); if (!a?.working) return; a.working = false;
+      if (held) return rest(a);
+      a.calm = setTimeout(() => { a.node.classList.add("resting"); if (who) setBadge(a.node.lastElementChild, who, ""); }, CALM_AFTER);
+      a.timer = setTimeout(() => rest(a), HIDE_AFTER);
+    },
+    async goTo(target, what, who, quiet = false) {
+      const a = arrowOf(who), { node } = a; clearTimeout(a.timer); clearTimeout(a.calm); a.timer = a.calm = null; a.working = true; node.classList.remove("resting"); drawBar();
       if (!target?.getClientRects().length || !watched || document.hidden) return;
       // The view belongs to the person: nothing is scrolled or unfolded. What is outside is pointed at from the edge, and pointers to one thing stand below each other.
       const box = target.getBoundingClientRect(), frame = target.closest("#scroll, #right, #library")?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, into = (v, low, high) => Math.max(low, Math.min(high, v));
-      a.at = null; const x = into(box.left + Math.min(box.width / 2, 300), Math.max(4, frame.left + 4), Math.min(innerWidth, frame.right) - 20); let y = into(box.top + box.height / 2, Math.max(4, frame.top + 4), Math.min(innerHeight, frame.bottom) - 20);
-      const others = [...arrows.values()].filter((o) => o !== a && o.at && !o.node.hidden && Math.abs(o.at.x - x) < 150).map((o) => o.at.y); for (let i = 0; i < arrows.size && others.some((o) => Math.abs(o - y) < BESIDE); i++) y += y + BESIDE > innerHeight - 40 ? -BESIDE * arrows.size : BESIDE;
-      a.at = { x, y };
-      if (node.hidden) { node.style.transition = "none"; node.style.transform = `translate(${innerWidth / 2}px, ${innerHeight / 2}px)`; node.hidden = false; a.shown = true; node.getBoundingClientRect(); node.style.transition = ""; }
-      const does = code() === "zh" ? stepName(what) : what.replaceAll("_", " "); node.lastElementChild.textContent = who ? `${who} · ${does}` : does; node.style.transform = `translate(${x}px, ${y}px)`;
-      await wait(GLIDE); node.classList.add("press"); await wait(REST); node.classList.remove("press");
+      const prev = a.at; a.at = null;
+      const x = into(box.left + Math.min(box.width / 2, 300), Math.max(4, frame.left + 4), Math.min(innerWidth, frame.right) - 20);
+      let y = into(box.top + box.height / 2, Math.max(4, frame.top + 4), Math.min(innerHeight, frame.bottom) - 20);
+      const others = [...arrows.values()].filter((o) => o !== a && o.at && !o.node.hidden && Math.abs(o.at.x - x) < 150).map((o) => o.at.y);
+      for (let i = 0; i < arrows.size && others.some((o) => Math.abs(o - y) < BESIDE); i++) y += y + BESIDE > innerHeight - 40 ? -BESIDE * arrows.size : BESIDE;
+      const does = code() === "zh" ? stepName(what) : what.replaceAll("_", " ");
+      setBadge(node.lastElementChild, who, does);
+      const small = !node.hidden && prev && Math.hypot(x - prev.x, y - prev.y) < MIN_MOVE;
+      a.at = small ? prev : { x, y };
+      if (node.hidden) {
+        node.style.transition = "none"; node.style.opacity = "0"; node.style.transform = `translate(${x + 8}px, ${y + 10}px)`;
+        node.hidden = false; a.shown = true; node.getBoundingClientRect(); node.style.transition = ""; node.style.opacity = "";
+        node.style.transform = `translate(${x}px, ${y}px)`;
+      } else if (!small) {
+        node.style.transform = `translate(${x}px, ${y}px)`;
+      }
+      if (!small) await wait(GLIDE);
+      if (!quiet) {
+        node.classList.add("press"); node.classList.remove("rippling"); void node.offsetWidth; node.classList.add("rippling");
+        await wait(REST); node.classList.remove("press");
+      }
     },
   };
 }

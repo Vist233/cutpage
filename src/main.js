@@ -329,10 +329,10 @@ function place(m, voiceAt) {
   });
 }
 // On a phone the tools of the page move to where a thumb reaches them; the panel takes the place of the timeline while it is open.
-const home = new Map(["add", "files", "ratios", "fresh", "language", "note"].map((id) => [id, [$(id).parentNode, $(id).nextSibling]]));
+const home = new Map(["add", "files", "ratios", "themes", "fresh", "language", "note"].map((id) => [id, [$(id).parentNode, $(id).nextSibling]]));
 function arrange() {
   for (const [id, [parent, next]] of [...home].reverse()) parent.insertBefore($(id), next);
-  if (phone.matches) { $("tools").firstElementChild.prepend($("add"), $("panel")); $("tools").firstElementChild.append($("note")); $("whole").append($("ratios"), $("files"), $("fresh"), $("language")); }
+  if (phone.matches) { $("tools").firstElementChild.prepend($("add"), $("panel")); $("tools").firstElementChild.append($("note")); $("whole").append($("ratios"), $("files"), $("fresh"), $("themes"), $("language")); }
   panel(false);
 }
 function panel(open) { document.body.classList.toggle("panel", open); if (!open) drawTimeline(); }
@@ -709,9 +709,30 @@ function labels() {
   const goOn = before && !folder ? `${t("goOn")} ${before.name}` : null;
   $("folder").hidden = $("empty-folder").hidden = !canOpenFolders() || (finger.matches && phone.matches && !folder); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
   document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0); document.body.classList.toggle("handheld", finger.matches && phone.matches && !folder && !steps.length); $("done").textContent = t("panelDone"); $("tell").textContent = t("tell"); $("on-phone").textContent = t("onPhone");
-  if (phone.matches) { if (media.size) $("whole").append($("language")); else $("export").before($("language")); }
+  if (phone.matches) { if (media.size) $("whole").append($("themes"), $("language")); else $("export").before($("themes"), $("language")); }
   if (!media.size) drawStart(goOn);
   $("ratios").replaceChildren(...Object.entries(RATIOS).map(([r]) => { const [w, h] = r.split(":"); return el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, el("i", { style: `aspect-ratio:${w}/${h}` }), r); }));
+  drawThemes();
+}
+const LIGHTS = ["paper", "warm"];
+let lightTheme = LIGHTS.includes(localStorage.cutpageLight) ? localStorage.cutpageLight : "paper";
+let theme = ["paper", "warm", "dark"].includes(localStorage.cutpageTheme) ? localStorage.cutpageTheme : lightTheme;
+if (LIGHTS.includes(theme)) lightTheme = theme;
+document.documentElement.dataset.theme = theme;
+function setTheme(next) {
+  theme = next;
+  if (LIGHTS.includes(next)) { lightTheme = next; localStorage.cutpageLight = next; }
+  localStorage.cutpageTheme = next;
+  document.documentElement.dataset.theme = next;
+  drawThemes();
+}
+function drawThemes() {
+  const isDark = theme === "dark";
+  $("themes").replaceChildren(
+    ...LIGHTS.map((k) => { const label = t(k === "paper" ? "themePaper" : "themeWarm"); return el("button", { type: "button", className: `swatch ${k}`, title: label, ariaLabel: label, ariaPressed: String(theme === k), onclick: () => setTheme(k) }, el("i")); }),
+    el("s"),
+    el("button", { type: "button", className: "dark-toggle", title: t(isDark ? "themeLight" : "themeDark"), ariaLabel: t(isDark ? "themeLight" : "themeDark"), ariaPressed: String(isDark), onclick: () => setTheme(isDark ? lightTheme : "dark") }, icon(isDark ? "sun" : "moon")),
+  );
 }
 // The first page. The strip shows the idea: the AI cuts the pauses, but not the one that the person wants to keep.
 const STRIP = [120, -46, 88, -30, 150, 120, 96, -54, 78];
