@@ -38,7 +38,7 @@ const words = {
   badFormat: ["cannot be opened: unknown format", "不支持的文件格式"], badCodec: ["cannot be opened: no decoder for", "浏览器不支持此视频编码"], silentCodec: ["has no sound here: no decoder for", "无声（不支持此音频编码）"], noWebCodecs: ["This browser cannot edit video. Use a current Chrome, Edge, Firefox or Safari.", "当前浏览器不支持视频剪辑，请换新版 Chrome 或 Edge"], noEncoder: ["This browser cannot write this size. Try a smaller one.", "浏览器不支持此分辨率，请调低后重试"], failed: ["Export failed", "导出失败"], noSubtitles: ["contains no subtitles", "未识别到有效字幕"], openSubtitles: ["Open .srt or .vtt", "导入 .srt / .vtt"],
   themeDark: ["Dark mode", "暗夜模式"], themeLight: ["Light mode", "浅色模式"],
 };
-let language = localStorage.cutpageLanguage || (navigator.language.startsWith("zh") ? "zh" : "en");
+let language = localStorage.cutpageLanguage === "zh" ? "zh" : "en";
 export const t = (key) => words[key][language === "zh" ? 1 : 0];
 export const code = () => language;
 export const other = () => (language === "zh" ? "English" : "中文");

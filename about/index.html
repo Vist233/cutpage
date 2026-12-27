@@ -44,7 +44,7 @@ section { padding: 84px 0; border-top: 1px solid var(--line); } .shot { padding:
 footer > div { border-top: 1px solid var(--line); padding: 30px 0 60px; display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; color: var(--soft); }
 @media (max-width: 640px) { header, main, footer { padding-left: 20px; padding-right: 20px; } header { gap: 16px; } .hero { padding: 48px 0 56px; } .list { grid-template-columns: 1fr; gap: 28px; } section { padding: 60px 0; } .shot { padding: 0 0 64px; } .actions .plain { margin-left: 4px; } }
 </style>
-<script>if (navigator.language.startsWith("zh")) document.documentElement.lang = "zh-CN";</script>
+<script>if (localStorage.cutpageLanguage === "zh") document.documentElement.lang = "zh-CN";</script>
 </head>
 <body>
 <header><strong>cutpage</strong><a href="#features"><span class="en" lang="en">Features</span><span class="zh" lang="zh-CN">功能</span></a><a href="#limits"><span class="en" lang="en">Limits</span><span class="zh" lang="zh-CN">限制</span></a><a href="https://github.com/Vist233/cutpage">GitHub</a><button type="button" id="language"><span class="en" lang="en">中文</span><span class="zh" lang="zh-CN">English</span></button></header>
@@ -74,6 +74,6 @@ footer > div { border-top: 1px solid var(--line); padding: 30px 0 60px; display:
   </ul></section>
 </main>
 <footer><div><span class="en" lang="en">Built on <a href="https://mediabunny.dev">Mediabunny</a> (MPL-2.0).</span><span class="zh" lang="zh-CN">基于 <a href="https://mediabunny.dev">Mediabunny</a>（MPL-2.0）。</span><span class="en" lang="en">Footage: NASA, ESA. Music: <em>The Blue Danube</em>, U.S. Marine Band. Both in the public domain.</span><span class="zh" lang="zh-CN">素材：NASA、ESA；音乐：《蓝色多瑙河》，美国海军陆战队军乐团演奏。均属公有领域。</span></div></footer>
-<script>document.getElementById("language").onclick = () => { const root = document.documentElement; root.lang = root.lang === "en" ? "zh-CN" : "en"; };</script>
+<script>document.getElementById("language").onclick = () => { const root = document.documentElement; const next = root.lang === "en" ? "zh-CN" : "en"; root.lang = next; localStorage.cutpageLanguage = next === "zh-CN" ? "zh" : "en"; };</script>
 </body>
 </html>
