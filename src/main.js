@@ -344,10 +344,10 @@ function place(m, voiceAt) {
   });
 }
 // On a phone the tools of the page move to where a thumb reaches them; the panel takes the place of the timeline while it is open.
-const home = new Map(["add", "files", "ratios", "theme", "fresh", "language", "note"].map((id) => [id, [$(id).parentNode, $(id).nextSibling]]));
+const home = new Map(["add", "files", "ratios", "about", "theme", "fresh", "language", "note"].map((id) => [id, [$(id).parentNode, $(id).nextSibling]]));
 function arrange() {
   for (const [id, [parent, next]] of [...home].reverse()) parent.insertBefore($(id), next);
-  if (phone.matches) { $("tools").firstElementChild.prepend($("add"), $("panel")); $("tools").firstElementChild.append($("note")); $("whole").append($("ratios"), $("files"), $("fresh"), $("theme"), $("language")); }
+  if (phone.matches) { $("tools").firstElementChild.prepend($("add"), $("panel")); $("tools").firstElementChild.append($("note")); $("whole").append($("ratios"), $("files"), $("fresh"), $("about"), $("theme"), $("language")); }
   panel(false);
 }
 function panel(open) { document.body.classList.toggle("panel", open); if (!open) drawTimeline(); }
@@ -729,11 +729,11 @@ function labels() {
   document.documentElement.lang = code();
   for (const [id, picture, word = id] of [["add", "plus"], ["export", "export"], ["select", "select"], ["blade", "blade"], ["cut-left", "cutLeft", "cutLeft"], ["cut-right", "cutRight", "cutRight"], ["split", "split"], ["duplicate", "copy"], ["remove", "trash"], ["silence", "pauses"], ["text", "text"], ["subtitles", "subtitles"], ["undo", "undo"], ["redo", "redo"], ["note", "note", "noteHere"], ["ai", "spark"]]) name($(id), picture, t(word));
   for (const [id, key] of Object.entries(KEYS)) $(id).title = `${$(id).textContent} (${key})`;
-  $("reply").placeholder = $("reply").ariaLabel = t("reply"); $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = $("zoom").title = t("zoom"); $("language").textContent = other(); $("preview").ariaLabel = t("play"); $("fresh").textContent = t(folder ? "closeFolder" : "fresh");
+  $("reply").placeholder = $("reply").ariaLabel = t("reply"); $("subtitles").title = t("openSubtitles"); $("zoom-label").textContent = t("zoom"); $("zoom").ariaLabel = $("zoom").title = t("zoom"); $("about").textContent = t("about"); $("about").href = location.protocol.startsWith("http") ? "./about/" : "https://cutpage.zhangyvjing.com/about/"; $("language").textContent = other(); $("preview").ariaLabel = t("play"); $("fresh").textContent = t(folder ? "closeFolder" : "fresh");
   const goOn = before && !folder ? `${t("goOn")} ${before.name}` : null;
   $("folder").hidden = $("empty-folder").hidden = !canOpenFolders() || (finger.matches && phone.matches && !folder); name($("folder"), "folder", folder ? folder.name : goOn ?? t("openFolder")); $("folder").disabled = Boolean(folder); $("place").textContent = folder?.name ?? "";
   document.body.classList.toggle("blank", !media.size); document.body.classList.toggle("open", Boolean(folder)); document.body.classList.toggle("worked", steps.length > 0); document.body.classList.toggle("handheld", finger.matches && phone.matches && !folder && !steps.length); $("done").textContent = t("panelDone"); $("tell").textContent = t("tell"); $("on-phone").textContent = t("onPhone");
-  if (phone.matches) { if (media.size) $("whole").append($("theme"), $("language")); else $("export").before($("theme"), $("language")); }
+  if (phone.matches) { if (media.size) $("whole").append($("about"), $("theme"), $("language")); else $("export").before($("about"), $("theme"), $("language")); }
   if (!media.size) drawStart(goOn);
   $("ratios").replaceChildren(...Object.entries(RATIOS).map(([r]) => { const [w, h] = r.split(":"); return el("button", { ariaPressed: String(r === project.ratio), onclick: () => change(() => { project.ratio = r; }) }, el("i", { style: `aspect-ratio:${w}/${h}` }), r); }));
   drawTheme();
@@ -752,7 +752,7 @@ const STRIP = [120, -46, 88, -30, 150, 120, 96, -54, 78];
 function drawStart(goOn) {
   const [large, fine] = t("idea").split("|"), can = "VideoEncoder" in window;
   if (folder) $("empty").children[0].textContent = t("emptyFolder"); else $("empty").children[0].replaceChildren(large, el("br"), el("em", {}, fine));
-  $("empty").children[1].textContent = can ? (folder ? "" : t(finger.matches && phone.matches ? "pickText" : "dropText")) : t("noWebCodecs"); $("empty-folder").hidden ||= Boolean(folder); $("idea").hidden = Boolean(folder); $("sample").hidden = !can || Boolean(folder);
+  $("empty").children[1].textContent = can ? (folder ? "" : t(finger.matches && phone.matches ? "pickText" : "dropText")) : t("noWebCodecs"); $("empty-folder").hidden ||= Boolean(folder); $("empty-add").hidden = !$("empty-folder").hidden; $("idea").hidden = Boolean(folder); $("sample").hidden = !can || Boolean(folder);
   name($("empty-folder"), "folder", goOn ?? t("startFolder")); $("empty-folder").title = t("folderText"); name($("empty-add"), "plus", t(finger.matches && phone.matches ? "pick" : $("empty-folder").hidden ? "add" : "startAlone")); $("sample").textContent = t("sample");
   const [lines, film, key] = $("idea").children; if (key.dataset.language === code()) return;
   key.dataset.language = code(); key.children[0].textContent = t("ideaYou"); key.children[1].textContent = t("ideaAI");
