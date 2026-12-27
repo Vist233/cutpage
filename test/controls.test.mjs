@@ -20,7 +20,9 @@ async function ready(page, state) {
 for (const locale of ["en-US", "zh-CN"]) test(`every control has a name and does something without breaking the page, ${locale}`, { timeout: 200_000 }, async () => {
   let pressed = 0;
   for (const state of Object.keys(STATES)) { // each in a profile of its own: otherwise the next page may still find the edit of the last one
-    const { page, errors } = await visit(await newContext({ locale })); page.on("filechooser", () => {}); await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; }); await ready(page, state); const all = await controls(page); assert.ok(all.length > (state === "blank" ? 2 : 15), `${state}: ${all.length}`);
+    const context = await newContext({ locale });
+    if (locale === "zh-CN") await context.addInitScript(() => { localStorage.cutpageLanguage = "zh"; });
+    const { page, errors } = await visit(context); page.on("filechooser", () => {}); await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; }); await ready(page, state); const all = await controls(page); assert.ok(all.length > (state === "blank" ? 2 : 15), `${state}: ${all.length}`);
     for (const c of all) assert.ok(c.name, `${state}: a ${c.tag} ${c.id} without a name`);
     for (const c of all) {
       if (FAR.has(c.id)) continue;
@@ -36,7 +38,9 @@ for (const locale of ["en-US", "zh-CN"]) test(`every control has a name and does
 
 test("the texts of the page are short, in both languages, on a computer and on a phone", { timeout: 90_000 }, async () => {
   for (const [locale, button, line] of [["en-US", 26, 62], ["zh-CN", 14, 32]]) for (const size of [{ width: 1280, height: 860 }, { width: 390, height: 844 }]) for (const state of ["blank", "whole", "clip", "text"]) {
-    const { page } = await visit(await newContext({ locale, viewport: size })); await ready(page, state);
+    const context = await newContext({ locale, viewport: size });
+    if (locale === "zh-CN") await context.addInitScript(() => { localStorage.cutpageLanguage = "zh"; });
+    const { page } = await visit(context); await ready(page, state);
     const long = await page.evaluate(([b, l]) => { const out = [], seen = (e) => e.checkVisibility({ visibilityProperty: true }) && e.getClientRects().length; for (const e of document.querySelectorAll("button:not(.file), summary, label > span:first-child")) if (seen(e) && e.textContent.trim().length > b && !e.closest("#steps")) out.push(e.textContent.trim()); for (const e of document.querySelectorAll("p:not(.unseen), h2, #message, small")) if (seen(e) && e.textContent.trim().length > l && !e.closest("#steps")) out.push(e.textContent.trim()); return out; }, [button, line]);
     assert.deepEqual(long, [], `${locale} ${size.width} ${state}`); await page.context().close();
   }
